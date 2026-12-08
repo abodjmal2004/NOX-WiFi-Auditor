@@ -41,6 +41,26 @@ DEFAULT_ENABLED: Dict[str, bool] = {
     name: name not in DANGEROUS_FEATURES for name in FEATURES
 }
 
+#: Curated module sets: "quick" for a first look, "full" for everything,
+#: "stealth" for passive-only monitoring that never transmits.
+PROFILES: Dict[str, Dict[str, Any]] = {
+    "quick": {
+        "description": "Fast first look: recon, PMKID and handshake capture",
+        "modules": ["recon", "pmkid", "handshake"],
+        "features": {},
+    },
+    "full": {
+        "description": "Every module, including active attacks (needs scope)",
+        "modules": None,
+        "features": {"deauth": True, "evil_twin": True, "enterprise": True, "responder": True},
+    },
+    "stealth": {
+        "description": "Passive only: Kismet monitoring, no frames transmitted",
+        "modules": ["passive"],
+        "features": {"recon": False, "deauth": False},
+    },
+}
+
 BSSID_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 
@@ -60,6 +80,8 @@ class NoxConfig:
     scope_bssids: List[str] = field(default_factory=list)
     scope_ssids: List[str] = field(default_factory=list)
     features: Dict[str, bool] = field(default_factory=lambda: dict(DEFAULT_ENABLED))
+    plugin_dirs: List[str] = field(default_factory=list)
+    profile: str = ""
     limits: Dict[str, float] = field(
         default_factory=lambda: {
             "capture_seconds": 60,
@@ -123,6 +145,20 @@ class NoxConfig:
                     return True
         return False
 
+    # -- profiles ---------------------------------------------------------
+    def apply_profile(self, name: str) -> List[str]:
+        """Switch on the features a profile needs and return its modules.
+
+        An empty list means "every registered module" (the ``full`` profile).
+        """
+        if name not in PROFILES:
+            raise KeyError(f"unknown profile: {name} (choose from {', '.join(PROFILES)})")
+        profile = PROFILES[name]
+        for feature, enabled in profile["features"].items():
+            self.set_feature(feature, enabled)
+        self.profile = name
+        return list(profile["modules"] or [])
+
     def limit(self, name: str) -> float:
         return float(self.limits.get(name, 0))
 
@@ -137,6 +173,8 @@ class NoxConfig:
             "allow_any_target": self.allow_any_target,
             "scope": {"bssids": list(self.scope_bssids), "ssids": list(self.scope_ssids)},
             "features": dict(self.features),
+            "plugin_dirs": list(self.plugin_dirs),
+            "profile": self.profile,
             "limits": dict(self.limits),
         }
 
@@ -150,6 +188,8 @@ class NoxConfig:
             dry_run=bool(data.get("dry_run", True)),
             allow_any_target=bool(data.get("allow_any_target", False)),
             features=dict(DEFAULT_ENABLED),
+            plugin_dirs=[str(item) for item in data.get("plugin_dirs", [])],
+            profile=str(data.get("profile", "")),
             limits=dict(cls().limits),
         )
         for bssid in scope.get("bssids", []):

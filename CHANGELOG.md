@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-08
+
+The "close the gap" release: the capabilities that made the established tools
+worth using (WPS PIN brute force, GPS mapping, evil-twin detection, deep
+Enterprise/Responder analysis) now run inside the audit framework, and the
+framework itself became extensible.
+
+### Added
+- `wps-brute` module: lock-aware WPS PIN brute force with reaver (`-L -N -d -T`),
+  a configurable delay and PIN timeout, and a parser that reports the PIN, the
+  PSK, AP lockouts, rate limiting and association failures as findings.
+- Plugin system: modules loaded from the `nox.plugins` entry point group, from
+  `--plugin-dir` / `NOX_PLUGIN_DIR` or from `~/.config/nox/plugins`. Plugins are
+  validated (a real `Module`, a known feature flag, no shadowing a built-in), a
+  broken plugin is reported instead of crashing, and every plugin is listed with
+  its source in `nox-auditor modules`, in the session log and in `/api/plugins`.
+- `nox-auditor plugins` command (table or `--json`) to see what loaded and why.
+- Profiles: `quick` (recon + PMKID + handshake), `full` (every module, active
+  features on) and `stealth` (passive only) via `--profile`, stored in the config
+  file and applied by the engine.
+- Live run log: `POST /api/run` accepts `"background": true`, and
+  `/api/sessions/{id}/events` streams the session log over Server-Sent Events;
+  the dashboard shows the log live and links the report when the run finishes.
+- Kismet GPS parsing, `networks_to_geojson()` and `nox-auditor geojson` to export
+  every located network as a GeoJSON `FeatureCollection`.
+- Duplicate-SSID detection: an ESSID advertised by several BSSIDs is reported as
+  a probable evil twin.
+- Deep Enterprise analysis: `parse_mana_creds` reads both hostapd-mana formats
+  and reports identities, MSCHAPv2 challenges and masked usernames.
+- Deep Responder analysis: `parse_responder_log` reports protocol, user, domain,
+  challenge and response per captured hash, plus an NTLMv1 finding.
+- `tests/test_engine_v21.py`: tests for the new parsers, modules, profiles,
+  plugins, GeoJSON export and SSE streaming.
+
+### Changed
+- `AuditEngine.run()` accepts an existing session (used for background web runs)
+  and a profile; `create_session()` lets a caller pre-create a session.
+- Module listing, `plan` and `audit` now include plugin modules; `-m` still wins
+  over `--profile`.
+- `NoxConfig` gains `plugin_dirs` and `profile`, both persisted in `nox.json`.
+
 ## [2.0.2] - 2026-12-08
 
 ### Added
@@ -101,6 +142,7 @@ everything below is new around it.
 - Duplicate inline CSV parsing in the interactive scanner is kept for live
   display, but the canonical parser is now `nox.parser`.
 
+[2.1.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.1.0
 [2.0.2]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.2
 [2.0.1]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.1
 [2.0.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.0

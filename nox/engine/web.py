@@ -7,12 +7,16 @@ background and lists past sessions with their reports.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import threading
+import time
 from typing import Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import __version__
@@ -60,10 +64,12 @@ pre{background:#0b0e12;border:1px solid var(--line);border-radius:10px;padding:.
 <label>BSSID (optional)<input name="bssid" id="bssid" placeholder="aa:bb:cc:dd:ee:ff"></label>
 <label>ESSID (optional)<input name="essid" id="essid" placeholder="MyLab"></label>
 <label>Modules (comma separated)<input name="modules" id="modules" placeholder="recon,pmkid,wps"></label>
+<label>Profile<select id="profile"><option value="">custom modules</option><option value="quick">quick</option><option value="full">full</option><option value="stealth">stealth (passive)</option></select></label>
 <label>Dry run<select id="dryrun"><option value="true">yes (print commands)</option><option value="false">no (execute)</option></select></label>
 <button type="submit">Start</button>
 </form>
-<p class="muted" id="runmsg"></p></section>
+<p class="muted" id="runmsg"></p>
+<pre id="log" hidden></pre></section>
 <section><h2>Features</h2><div class="grid" id="features"></div></section>
 <section><h2>Tools</h2><table><thead><tr><th>Binary</th><th>Purpose</th><th>Status</th><th>Version</th></tr></thead><tbody id="tools"></tbody></table></section>
 <section><h2>Sessions</h2><table><thead><tr><th>ID</th><th>Started</th><th>Interface</th><th>Mode</th><th>Risk</th><th></th></tr></thead><tbody id="sessions"></tbody></table></section>
@@ -99,18 +105,34 @@ async function loadSessions() {
 }
 $('runform').addEventListener('submit', async (e) => {
   e.preventDefault();
-  $('runmsg').textContent = 'running...';
+  const log = $('log');
+  log.hidden = false; log.textContent = ''; $('runmsg').textContent = 'starting...';
   const body = {
     interface: $('iface').value,
     bssid: $('bssid').value || null,
     essid: $('essid').value || null,
     modules: $('modules').value ? $('modules').value.split(',').map(x => x.trim()).filter(Boolean) : null,
-    dry_run: $('dryrun').value === 'true'
+    profile: $('profile').value || null,
+    dry_run: $('dryrun').value === 'true',
+    background: true
   };
   try {
     const out = await api('/api/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
-    $('runmsg').innerHTML = `session <code>${out.session.id}</code> · ${out.summary.total} findings · risk ${out.summary.score} (${out.summary.grade}) · <a href="/api/sessions/${out.session.id}/report?format=html" target="_blank">open report</a>`;
-    loadSessions();
+    const id = out.session.id;
+    $('runmsg').innerHTML = `session <code>${id}</code> running · <a href="/api/sessions/${id}/report?format=html" target="_blank">report</a>`;
+    const source = new EventSource('/api/sessions/' + id + '/events');
+    source.onmessage = (msg) => {
+      const ev = JSON.parse(msg.data);
+      log.textContent += `[${ev.ts.slice(11,19)}] ${ev.level.padEnd(7)} ${ev.message}\n`;
+      log.scrollTop = log.scrollHeight;
+    };
+    source.addEventListener('done', (msg) => {
+      const data = JSON.parse(msg.data);
+      source.close();
+      $('runmsg').innerHTML = `session <code>${id}</code> finished · <a href="/api/sessions/${id}/report?format=html" target="_blank">open report</a>`;
+      loadSessions();
+    });
+    source.onerror = () => { source.close(); loadSessions(); };
   } catch (err) { $('runmsg').textContent = 'failed: ' + err.message; }
 });
 loadStatus(); loadSessions();
@@ -130,6 +152,8 @@ class RunRequest(BaseModel):
     power: int = -60
     encryption: str = "WPA2"
     dry_run: Optional[bool] = None
+    profile: Optional[str] = None
+    background: bool = False
     options: Dict[str, str] = Field(default_factory=dict)
 
 
@@ -198,6 +222,55 @@ def create_app(engine: AuditEngine) -> FastAPI:
         media = {"json": "application/json", "md": "text/markdown", "html": "text/html"}[format]
         return PlainTextResponse(report.render(format), media_type=media)
 
+    @app.get("/api/plugins", dependencies=[Depends(auth)])
+    def plugins_list() -> JSONResponse:
+        from . import plugins as plugin_loader
+
+        items = []
+        for module in engine.modules():
+            items.append(
+                {
+                    "name": module.name,
+                    "feature": module.feature,
+                    "description": module.description,
+                    "plugin": getattr(module, "plugin_source", ""),
+                }
+            )
+        return JSONResponse({"modules": items, "error": plugin_loader.last_error()})
+
+    @app.get("/api/sessions/{session_id}/events", dependencies=[Depends(auth)])
+    def session_events(session_id: str) -> StreamingResponse:
+        if engine.store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+
+        async def stream():
+            sent = 0
+            finished_polls = 0
+            deadline = time.monotonic() + 900
+            while time.monotonic() < deadline:
+                events = engine.store.events(session_id)
+                for event in events[sent:]:
+                    yield "data: " + json.dumps(event) + "\n\n"
+                sent = len(events)
+                session = engine.store.get_session(session_id)
+                if session is not None and session.finished_at:
+                    finished_polls += 1
+                    if finished_polls >= 2:
+                        payload = {"session": session.to_dict()}
+                        yield "event: done\ndata: " + json.dumps(payload) + "\n\n"
+                        return
+                else:
+                    finished_polls = 0
+                yield ": keep-alive\n\n"
+                await asyncio.sleep(0.5)
+            yield "event: timeout\ndata: {}\n\n"
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     @app.post("/api/run", dependencies=[Depends(auth)])
     async def run(request: RunRequest) -> JSONResponse:
         if request.interface:
@@ -213,6 +286,32 @@ def create_app(engine: AuditEngine) -> FastAPI:
                 encryption=request.encryption,
                 essid=request.essid or "<Hidden>",
             )
+        if request.background:
+            session = engine.create_session(mode="web")
+            session_id = session.id
+
+            def work() -> None:
+                try:
+                    engine.run(
+                        modules=request.modules,
+                        target=target,
+                        options=request.options,
+                        mode="web",
+                        session=session,
+                        profile=request.profile or "",
+                    )
+                except Exception as error:  # noqa: BLE001 - report it to the log
+                    engine.store.log(session_id, f"run failed: {error}", "error")
+                    engine.store.finish_session(session_id)
+
+            threading.Thread(target=work, daemon=True, name=f"nox-run-{session_id}").start()
+            return JSONResponse(
+                {
+                    "background": True,
+                    "session": session.to_dict(),
+                    "events": f"/api/sessions/{session_id}/events",
+                }
+            )
         try:
             outcome = await run_in_threadpool(
                 engine.run,
@@ -220,6 +319,7 @@ def create_app(engine: AuditEngine) -> FastAPI:
                 target=target,
                 options=request.options,
                 mode="web",
+                profile=request.profile or "",
             )
         except PermissionError as error:
             raise HTTPException(status_code=403, detail=str(error)) from error

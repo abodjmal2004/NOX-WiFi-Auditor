@@ -15,7 +15,7 @@ from .passive import PassiveModule
 from .pmkid import PmkidModule
 from .recon import ReconModule
 from .responder import ResponderModule
-from .wps import WpsPixieModule, WpsScanModule
+from .wps import WpsBruteModule, WpsPixieModule, WpsScanModule
 
 MODULES: List[Module] = [
     ReconModule(),
@@ -25,6 +25,7 @@ MODULES: List[Module] = [
     DeauthModule(),
     WpsScanModule(),
     WpsPixieModule(),
+    WpsBruteModule(),
     EvilTwinModule(),
     EnterpriseModule(),
     ResponderModule(),
@@ -35,21 +36,38 @@ MODULES: List[Module] = [
 BY_NAME: Dict[str, Module] = {module.name: module for module in MODULES}
 
 
+def all_modules() -> List[Module]:
+    """Built-in modules plus any plugins that loaded successfully."""
+    from ..plugins import PluginError, load_plugins
+
+    builtin = list(MODULES)
+    names = {module.name for module in builtin}
+    try:
+        extra = [module for module in load_plugins() if module.name not in names]
+    except PluginError:
+        # A broken plugin must not take the framework down; `nox-auditor plugins`
+        # and the engine logger surface the reason.
+        extra = []
+    return builtin + extra
+
+
 def names() -> List[str]:
-    return [module.name for module in MODULES]
+    return [module.name for module in all_modules()]
 
 
 def get(name: str) -> Module:
-    try:
-        return BY_NAME[name]
-    except KeyError as error:
-        raise KeyError(f"unknown module: {name}") from error
+    for module in all_modules():
+        if module.name == name:
+            return module
+    raise KeyError(f"unknown module: {name}")
 
 
 def select(requested: Optional[List[str]] = None) -> List[Module]:
+    available = all_modules()
     if not requested:
-        return list(MODULES)
-    return [get(name) for name in requested]
+        return available
+    by_name = {module.name: module for module in available}
+    return [by_name[name] for name in requested]
 
 
 __all__ = [

@@ -17,9 +17,10 @@ from typing import Dict, List, Optional, Sequence
 from . import __version__
 from .core.dependencies import check_tools, doctor_text, missing_required, platform_supported
 from .engine.capabilities import doctor_text as engine_doctor_text
-from .engine.config import FEATURES, NoxConfig
+from .engine.config import FEATURES, PROFILES, NoxConfig
 from .engine.engine import AuditEngine
-from .engine.modules import MODULES, names as module_names
+from .engine.modules import all_modules, names as module_names
+from .engine.modules.passive import networks_to_geojson, parse_netxml
 from .engine.reporting import AuditReport
 from .models.target import Target
 from .parser import parse_airodump_csv
@@ -85,6 +86,10 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
                         help="allow only this SSID (repeatable)")
     parser.add_argument("--allow-any-target", action="store_true",
                         help="accept responsibility for every target when no scope is set")
+    parser.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
+                        help="load extra modules from this directory (repeatable)")
+    parser.add_argument("--profile", choices=sorted(PROFILES), help="curated module set: "
+                        + ", ".join(f"{name} ({PROFILES[name]['description']})" for name in sorted(PROFILES)))
 
 
 def _add_target_args(parser: argparse.ArgumentParser) -> None:
@@ -117,6 +122,11 @@ def _load_config(args: argparse.Namespace) -> NoxConfig:
         config.dry_run = bool(args.dry_run)
     if getattr(args, "out_dir", None):
         config.output_dir = args.out_dir
+    for directory in getattr(args, "plugin_dir", []) or []:
+        if directory not in config.plugin_dirs:
+            config.plugin_dirs.append(directory)
+    if getattr(args, "profile", None):
+        config.apply_profile(args.profile)
     return config
 
 
@@ -164,6 +174,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     modules = sub.add_parser("modules", help="list the audit modules")
     modules.add_argument("--json", action="store_true", help="machine readable output")
+    modules.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
+                         help="also load modules from this directory")
+
+    plugins_cmd = sub.add_parser("plugins", help="list loaded plugins and their source")
+    plugins_cmd.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
+                             help="directory to inspect (repeatable)")
+    plugins_cmd.add_argument("--json", action="store_true", help="machine readable output")
+
+    geojson = sub.add_parser("geojson", help="export Kismet captures with GPS as a GeoJSON map layer")
+    geojson.add_argument("--out-dir", help="directory that holds kismet-*.netxml")
+    geojson.add_argument("-o", "--output", help="write the FeatureCollection to this file")
 
     plan = sub.add_parser("plan", help="print the commands an audit would run (always dry run)")
     _add_config_args(plan)
@@ -313,13 +334,14 @@ def cmd_modules(args: argparse.Namespace) -> int:
                 "active": module.active,
                 "available": module.available(),
             }
-            for module in MODULES
+            for module in all_modules()
         ], indent=2))
         return 0
     print(f"{'module':14} {'feature':12} {'target':8} description")
-    for module in MODULES:
+    for module in all_modules():
         target = "yes" if module.needs_target else "no"
-        print(f"{module.name:14} {str(module.feature):12} {target:8} {module.description}")
+        source = " [plugin]" if getattr(module, "plugin_source", "") else ""
+        print(f"{module.name:14} {str(module.feature):12} {target:8} {module.description}{source}")
     return 0
 
 
@@ -356,8 +378,11 @@ def _run_engine(args: argparse.Namespace, dry_run: bool) -> int:
     engine = _engine(config)
     target = _target_from_args(args)
     options = _parse_options(args.option)
+    requested = _selected_modules(args.module)
+    profile = config.profile if not requested else ""
     try:
-        outcome = engine.run(modules=_selected_modules(args.module), target=target, options=options, notes=args.notes)
+        outcome = engine.run(modules=requested, target=target, options=options, notes=args.notes,
+                             profile=profile)
     except PermissionError as error:
         print(f"refused: {error}", file=sys.stderr)
         return 2
@@ -384,14 +409,58 @@ def _run_engine(args: argparse.Namespace, dry_run: bool) -> int:
     return 0
 
 
+def cmd_plugins(args: argparse.Namespace) -> int:
+    from .engine import plugins
+
+    plugins.configure(args.plugin_dir or [])
+    error = ""
+    try:
+        loaded = plugins.load_plugins(args.plugin_dir if args.plugin_dir else None)
+    except plugins.PluginError as problem:
+        loaded, error = [], str(problem)
+    if args.json:
+        print(json.dumps({
+            "plugins": [
+                {"name": module.name, "feature": module.feature,
+                 "description": module.description,
+                 "source": getattr(module, "plugin_source", "")}
+                for module in loaded
+            ],
+            "error": error,
+        }, indent=2))
+        return 1 if error else 0
+    if error:
+        print(f"plugin error: {error}", file=sys.stderr)
+    if not loaded:
+        print("no plugins loaded (use --plugin-dir DIR or set NOX_PLUGIN_DIR)")
+    for module in loaded:
+        print(f"{module.name:14} {str(module.feature):12} {getattr(module, 'plugin_source', '')}")
+    return 1 if error else 0
+
+
+def cmd_geojson(args: argparse.Namespace) -> int:
+    config = NoxConfig.load(Path(args.config).expanduser() if getattr(args, "config", None) else None)
+    out_dir = Path(args.out_dir or config.output_dir).expanduser()
+    files = sorted(out_dir.glob("kismet-*.netxml"))
+    features: List[dict] = []
+    for path in files:
+        features.extend(networks_to_geojson(parse_netxml(path))["features"])
+    collection = {"type": "FeatureCollection", "features": features}
+    _write(json.dumps(collection, indent=2), args.output)
+    print(f"{len(features)} geolocated networks from {len(files)} capture(s)", file=sys.stderr)
+    return 0 if features else 1
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     config = _load_config(args)
     config.dry_run = True
     config.authorized = True
     engine = _engine(config)
     target = _target_from_args(args)
-    outcome = engine.run(modules=_selected_modules(args.module), target=target,
-                         options=_parse_options(args.option), mode="plan")
+    requested = _selected_modules(args.module)
+    outcome = engine.run(modules=requested, target=target,
+                         options=_parse_options(args.option), mode="plan",
+                         profile=config.profile if not requested else "")
     for result in outcome.results:
         status = "skip" if not result.executed else "run"
         print(f"\n# {result.module} [{status}] {result.skipped_reason}")
@@ -457,6 +526,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "doctor": cmd_doctor,
         "features": cmd_features,
         "modules": cmd_modules,
+        "plugins": cmd_plugins,
+        "geojson": cmd_geojson,
         "plan": cmd_plan,
         "audit": cmd_audit,
         "sessions": cmd_sessions,

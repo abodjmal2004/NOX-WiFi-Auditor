@@ -44,18 +44,20 @@ Airgeddon, Wifiphisher, aircrack-ng, hcxdumptool, Kismet and Responder.
 | Area | What NOX does |
 | --- | --- |
 | Discovery | airodump-ng capture with encryption findings; hidden SSID detection |
-| Passive | Kismet headless capture and `.netxml` import |
+| Passive | Kismet headless capture, `.netxml` import, GPS, GeoJSON map export, duplicate-SSID (evil twin) detection |
 | PMKID | hcxdumptool capture, hcxpcapngtool conversion, hash count findings |
 | Handshake | channel-targeted capture, bounded deauth, hashcat 22000 conversion |
 | Deauth test | capped burst that proves 802.11w/MFP is missing (opt-in) |
-| WPS | wash discovery and reaver pixie dust (opt-in) |
+| WPS | wash discovery, reaver pixie dust and lock-aware PIN brute force (opt-in) |
 | Evil twin | generated hostapd + dnsmasq + captive portal set (opt-in) |
-| Enterprise | hostapd-mana profile and EAP credential capture (opt-in) |
-| Responder | LLMNR/NBT-NS/mDNS poisoning, analyze mode by default (opt-in) |
+| Enterprise | hostapd-mana profile, EAP identity capture and MSCHAPv2 challenge findings (opt-in) |
+| Responder | LLMNR/NBT-NS/mDNS poisoning, analyze mode by default, per-protocol hash findings (opt-in) |
 | Cracking | hashcat 22000/2500 with potfile, rules and masks |
 | MITM | bettercap caplet generation |
 | Reporting | one JSON/Markdown/HTML report with findings, risk score and grade |
-| Dashboard | REST API and single-page web UI with live feature toggles |
+| Dashboard | REST API and single-page web UI with live feature toggles and a streaming run log (SSE) |
+| Profiles | `quick`, `full` and `stealth` presets that set modules and feature flags in one flag |
+| Plugins | third-party modules from `nox.plugins` entry points or a directory, shown next to the built-ins |
 | Safety | dry-run default, scope allow-list, bounded commands, command audit trail |
 
 ### Why NOX and not one more script?
@@ -194,6 +196,70 @@ nox-auditor features --disable deauth,responder --save
 nox-auditor audit ... --enable deauth      # for one run only
 ```
 
+### Profiles: one flag instead of ten
+
+```bash
+nox-auditor plan --profile quick       # recon + PMKID + handshake
+nox-auditor audit --profile stealth --authorized --execute    # passive only, transmits nothing
+nox-auditor audit --profile full --authorized --execute --scope-ssid HomeLab
+```
+
+| Profile | Modules | What it switches on |
+| --- | --- | --- |
+| `quick` | recon, pmkid, handshake | nothing active |
+| `full` | every registered module | deauth, evil twin, enterprise, responder |
+| `stealth` | passive (Kismet) | turns recon and deauth off |
+
+`-m/--module` always wins over a profile, so you can start from `quick` and add
+one module.
+
+### Plugins: your module, next to the built-ins
+
+A plugin is a normal `Module` subclass exported as `MODULES` (or `module`) from a
+Python file, or registered under the `nox.plugins` entry point group:
+
+```python
+# my_plugins/rogue_check.py
+from nox.engine.findings import ModuleResult
+from nox.engine.modules.base import Module
+
+
+class RogueCheck(Module):
+    name = "rogue-check"
+    feature = "recon"          # must be one of the existing feature flags
+    description = "Flag APs whose SSID is advertised by several BSSIDs"
+
+    def run(self, ctx):
+        ctx.log("looking for duplicate SSIDs")
+        return ModuleResult(module=self.name, executed=False, skipped_reason="example")
+
+
+MODULES = [RogueCheck()]
+```
+
+```bash
+nox-auditor plugins --plugin-dir ./my_plugins     # what loaded, from where
+nox-auditor modules --plugin-dir ./my_plugins     # built-ins + plugins
+nox-auditor audit -m rogue-check --plugin-dir ./my_plugins --authorized
+NOX_PLUGIN_DIR=./my_plugins nox-auditor plugins   # or via the environment
+```
+
+Plugins are listed with their source in `nox-auditor modules`, in the session
+log and in `/api/plugins`. A plugin cannot replace a built-in module, must use a
+known feature flag, and a broken plugin is reported instead of taking the
+framework down. `~/.config/nox/plugins` is loaded automatically when it exists.
+
+### Mapping Kismet captures
+
+```bash
+nox-auditor geojson --out-dir nox-out -o nox-out/map.geojson
+```
+
+Every `kismet-*.netxml` with `gps-info` becomes a GeoJSON `FeatureCollection`
+(BSSID, ESSID, channel, encryption, client count), ready for QGIS, kepler.gl or
+any Leaflet/MapLibre layer. The passive module also flags an SSID advertised by
+more than one BSSID as a likely evil twin.
+
 Active attacks (`deauth`, `evil_twin`, `enterprise`, `responder`) are **off by
 default**. Target modules require the target to be inside the scope allow-list
 (`--scope-bssid` / `--scope-ssid`), and a live run without a scope is refused
@@ -210,10 +276,19 @@ nox-auditor web --authorized --execute --host 127.0.0.1 --port 8765
 
 The dashboard shows feature readiness (which binaries are missing), lets you
 toggle features, starts audits, lists sessions with their risk score and opens
-the HTML/Markdown report. The same data is available over the REST API
-(`/api/status`, `/api/features/{name}`, `/api/run`, `/api/sessions/{id}/report`).
+the HTML/Markdown report. Runs start in the background and their session log is
+streamed into the page with Server-Sent Events, so you watch a capture happen
+instead of waiting for a spinner. The same data is available over the REST API
+(`/api/status`, `/api/features/{name}`, `/api/run`, `/api/run` with
+`"background": true`, `/api/sessions/{id}/events`, `/api/plugins`,
+`/api/sessions/{id}/report`).
 Set `NOX_WEB_TOKEN` to require an `X-NOX-Token` header, and keep the bind
 address on localhost.
+
+![Live run log in the dashboard](assets/screenshots/live-log.png)
+
+A background run streaming into the dashboard: every module, every command and
+every skip reason appears as it happens.
 
 ![NOX audit report](assets/screenshots/report.png)
 
@@ -263,10 +338,13 @@ print(ScanReport.create("wlan0mon", targets).to_markdown())
 - [x] Modules for recon, Kismet, PMKID, handshake, deauth, WPS, evil twin, enterprise, Responder, hashcat, bettercap (v2.0).
 - [x] Unified report with risk score and grade, plus `report --session` (v2.0).
 - [x] Web dashboard and REST API (v2.0).
+- [x] Live run log streaming into the dashboard over SSE (v2.1).
+- [x] Plugin entry points and plugin directories for third-party modules (v2.1).
+- [x] Attack profiles: quick / full / stealth (v2.1).
+- [x] GPS and GeoJSON map export from Kismet captures, duplicate-SSID detection (v2.1).
+- [x] WPS PIN brute force with lockout detection (v2.1).
 - [ ] Multi-interface simultaneous scanning and attacking.
-- [ ] Live scan streaming over websockets.
-- [ ] Plugin entry points for third-party modules.
-- [ ] PDF export and attack profiles (quick / full / stealth).
+- [ ] PDF export and a YAML profile file.
 
 The full plan, design principles and stability guarantees live in
 [docs/ROADMAP.md](docs/ROADMAP.md).
