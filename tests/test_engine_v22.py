@@ -19,6 +19,12 @@ from nox.engine.runner import Command, DryRunRunner, Result
 from nox.models.target import Target
 
 
+@pytest.fixture(autouse=True)
+def fake_tools(monkeypatch):
+    """CI has no aircrack-ng/hostapd; module guards only need a path."""
+    monkeypatch.setattr("nox.engine.modules.base.shutil.which", lambda name: f"/usr/bin/{name}")
+
+
 def make_engine(tmp_path, **overrides):
     config = NoxConfig(authorized=True, dry_run=True, output_dir=str(tmp_path), **overrides)
     for name in ("deauth", "evil_twin", "enterprise", "responder", "wps", "wpa3", "interface"):
