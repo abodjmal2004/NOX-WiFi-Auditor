@@ -6,11 +6,47 @@ import html
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
+import sysconfig
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from .models.target import Target
 
 SCHEMA_VERSION = 1
+
+
+def validate_scan_report(data: Any) -> None:
+    """Validate report data against the published JSON Schema."""
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError as error:
+        raise ValueError(
+            "JSON report validation needs the optional dependency; install "
+            "nox-wifi-auditor[schema]"
+        ) from error
+
+    schema_path = Path(__file__).resolve().parents[1] / "schema" / "scan-report.schema.json"
+    if not schema_path.is_file():
+        schema_path = (
+            Path(sysconfig.get_path("data"))
+            / "share"
+            / "nox-wifi-auditor"
+            / "schema"
+            / "scan-report.schema.json"
+        )
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ValueError("the scan report JSON Schema could not be found") from error
+
+    validator = Draft202012Validator(schema)
+    error = next(validator.iter_errors(data), None)
+    if error is None:
+        return
+    location = "$"
+    for part in error.absolute_path:
+        location += f"[{part}]" if isinstance(part, int) else f".{part}"
+    raise ValueError(f"report validation failed at {location}: {error.message}")
 
 
 def classify_encryption(encryption: str) -> str:

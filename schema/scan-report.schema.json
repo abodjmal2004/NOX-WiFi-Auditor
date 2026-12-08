@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abodjmal2004/NOX-WiFi-Auditor/blob/master/schema/scan-report.schema.json",
+  "title": "NOX WiFi Auditor scan report",
+  "description": "Version 1 JSON output from ScanReport.to_dict().",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool",
+    "tool_version",
+    "interface",
+    "started_at",
+    "duration_seconds",
+    "targets"
+  ],
+  "properties": {
+    "schema": { "const": 1 },
+    "tool": { "const": "nox-wifi-auditor" },
+    "tool_version": { "type": "string" },
+    "interface": { "type": "string" },
+    "started_at": { "type": "string" },
+    "duration_seconds": { "type": "number", "minimum": 0 },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bssid",
+          "channel",
+          "power",
+          "encryption",
+          "essid",
+          "clients"
+        ],
+        "properties": {
+          "bssid": { "type": "string" },
+          "channel": { "type": "string" },
+          "power": { "type": "integer" },
+          "encryption": { "type": "string" },
+          "essid": { "type": "string" },
+          "clients": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

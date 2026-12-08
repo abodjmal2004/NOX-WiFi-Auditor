@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Publish a Draft 2020-12 schema for scan reports and add optional CLI validation.
+
 ## [2.0.2] - 2026-12-08
 
 ### Added

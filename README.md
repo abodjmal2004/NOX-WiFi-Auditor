@@ -139,6 +139,14 @@ nox-auditor doctor
 
 `--min-signal` keeps networks at or above the given dBm value. `--encryption` accepts comma-separated categories (`wep`, `wpa`, `wpa2`, `wpa3`, `open`, `unknown`), and `--hide-hidden` removes networks without a visible SSID. The same filters are available on `scan` and `report`.
 
+Install the optional `schema` extra to validate a JSON scan report against the
+published Draft 2020-12 schema:
+
+```bash
+pip install 'nox-wifi-auditor[schema]'
+nox-auditor report -i scan.json --validate
+```
+
 `report` also accepts a raw `airodump-ng` CSV, so you can audit a capture made earlier:
 
 ```bash
@@ -150,6 +158,7 @@ nox-auditor report -i capture-01.csv -f html -o audit.html
 | `nox-auditor doctor` | Checks every external tool, prints the exact `apt install` line |
 | `nox-auditor scan` | Fixed-duration capture, parsed and rendered in `json`, `md` or `html` |
 | `nox-auditor report` | Converts a scan JSON or a raw airodump CSV into a report |
+| `nox-auditor report --validate` | Validates report data against the published JSON Schema |
 | `--min-signal -70` | Keep only networks at least this strong |
 | `--encryption wpa2,wpa3` | Keep only the given encryption classes |
 | `--hide-hidden` | Drop networks without a visible SSID |

@@ -23,7 +23,7 @@ from .engine.modules import MODULES, names as module_names
 from .engine.reporting import AuditReport
 from .models.target import Target
 from .parser import parse_airodump_csv
-from .report import ScanReport, filter_targets
+from .report import ScanReport, filter_targets, validate_scan_report
 from .scanner.capture import ScanError, run_scan, scan_available
 
 LEGAL_NOTICE = (
@@ -149,6 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("-f", "--format", choices=FORMATS, default="md", help="output format (default md)")
     report.add_argument("-o", "--output", help="write to a file instead of stdout")
     report.add_argument("--interface", default="unknown", help="interface name to record in the report")
+    report.add_argument("--validate", action="store_true", help="validate JSON reports against the published schema")
     report.add_argument("--config", help="path to nox.json")
     report.add_argument("--out-dir", help="directory that holds nox.sqlite3")
     _add_report_filters(report)
@@ -260,7 +261,12 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not path.exists():
         print(f"input not found: {path}", file=sys.stderr)
         return 1
+    if args.validate and path.suffix.lower() != ".json":
+        print("report validation requires a JSON input file", file=sys.stderr)
+        return 2
     try:
+        if args.validate and path.suffix.lower() == ".json":
+            validate_scan_report(json.loads(path.read_text(encoding="utf-8", errors="replace")))
         report = _load_report(path, args.interface)
     except (ValueError, KeyError) as error:
         print(f"could not read report: {error}", file=sys.stderr)

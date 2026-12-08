@@ -25,8 +25,16 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "build>=1.2", "twine>=5"]
+dev = [
+  "pytest>=8",
+  "pytest-cov>=5",
+  "ruff>=0.6",
+  "build>=1.2",
+  "twine>=5",
+  "jsonschema>=4.20,<5",
+]
 web = ["fastapi>=0.110", "uvicorn>=0.29"]
+schema = ["jsonschema>=4.20,<5"]
 
 [project.urls]
 Homepage = "https://github.com/abodjmal2004/NOX-WiFi-Auditor"
@@ -52,6 +60,9 @@ packages = [
   "nox.tools",
   "nox.utils",
 ]
+
+[tool.setuptools.data-files]
+"share/nox-wifi-auditor/schema" = ["schema/scan-report.schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
