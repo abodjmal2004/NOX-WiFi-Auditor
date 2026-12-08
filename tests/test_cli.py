@@ -99,6 +99,19 @@ def test_report_command_applies_requested_filters(tmp_path):
     assert "Cafe" not in text
 
 
+def test_report_command_applies_filters_to_json_input(tmp_path):
+    scan = tmp_path / "scan.json"
+    filtered = tmp_path / "filtered.md"
+    assert cli.main(["report", "-i", str(FIXTURE), "-f", "json", "-o", str(scan)]) == 0
+
+    code = cli.main(["report", "-i", str(scan), "-f", "md", "-o", str(filtered),
+                     "--min-signal", "-60"])
+    text = filtered.read_text(encoding="utf-8")
+    assert code == 0
+    assert "HomeNet" in text
+    assert "Cafe" not in text
+
+
 def test_encryption_filter_rejects_unknown_category():
     with pytest.raises(SystemExit) as error:
         cli.build_parser().parse_args(["report", "-i", str(FIXTURE), "--encryption", "wpa2,wat"])
