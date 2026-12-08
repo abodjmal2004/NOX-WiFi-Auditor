@@ -63,7 +63,20 @@ CREATE TABLE IF NOT EXISTS findings (
     detail TEXT DEFAULT '',
     evidence TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS attack_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    bssid TEXT NOT NULL,
+    essid TEXT DEFAULT '',
+    channel TEXT DEFAULT '',
+    power INTEGER DEFAULT -100,
+    encryption TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    updated_at TEXT,
+    UNIQUE(session_id, bssid)
+);
 CREATE INDEX IF NOT EXISTS idx_findings_session ON findings(session_id);
+CREATE INDEX IF NOT EXISTS idx_attack_targets_session ON attack_targets(session_id);
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
 """
 
@@ -182,6 +195,58 @@ class SessionStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    # -- attack plan ------------------------------------------------------
+    def plan_attack_targets(self, session_id: str, targets: List[Any]) -> int:
+        """Record the targets of an attack; already planned targets are kept."""
+        added = 0
+        with self._connect() as connection:
+            for target in targets:
+                data = target.to_dict() if hasattr(target, "to_dict") else dict(target)
+                cursor = connection.execute(
+                    "INSERT OR IGNORE INTO attack_targets "
+                    "(session_id, bssid, essid, channel, power, encryption, status, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+                    (
+                        session_id,
+                        data.get("bssid", ""),
+                        data.get("essid", ""),
+                        str(data.get("channel", "")),
+                        int(data.get("power", -100)),
+                        data.get("encryption", ""),
+                        now(),
+                    ),
+                )
+                added += cursor.rowcount
+        return added
+
+    def attack_targets(self, session_id: str) -> List[Dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT bssid, essid, channel, power, encryption, status, updated_at "
+                "FROM attack_targets WHERE session_id = ? ORDER BY id",
+                (session_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def pending_attack_targets(self, session_id: str) -> List[Dict[str, Any]]:
+        return [item for item in self.attack_targets(session_id) if item["status"] in ("pending", "running", "failed")]
+
+    def mark_attack_target(self, session_id: str, bssid: str, status: str) -> None:
+        if status not in ("pending", "running", "done", "failed", "skipped"):
+            raise ValueError(f"unknown attack status: {status}")
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE attack_targets SET status = ?, updated_at = ? WHERE session_id = ? AND bssid = ?",
+                (status, now(), session_id, bssid),
+            )
+
+    def attack_progress(self, session_id: str) -> Dict[str, int]:
+        counts = {"pending": 0, "running": 0, "done": 0, "failed": 0, "skipped": 0, "total": 0}
+        for item in self.attack_targets(session_id):
+            counts["total"] += 1
+            counts[item["status"]] = counts.get(item["status"], 0) + 1
+        return counts
+
     def record_command(self, session_id: str, argv: str, returncode: Optional[int], duration: float = 0.0, dry_run: bool = False) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -241,6 +306,8 @@ class SessionStore:
             "commands": self.commands(session_id),
             "captures": self.captures(session_id),
             "findings": [finding.to_dict() for finding in self.findings(session_id)],
+            "attack_targets": self.attack_targets(session_id),
+            "attack_progress": self.attack_progress(session_id),
         }
 
     def export_json(self, session_id: str) -> str:

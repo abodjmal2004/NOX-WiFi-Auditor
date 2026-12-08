@@ -22,6 +22,8 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..models.target import Target
 from .engine import AuditEngine
+from . import attack as attack_flow
+from . import picker
 from .findings import summarize
 from .reporting import AuditReport
 
@@ -70,6 +72,18 @@ pre{background:#0b0e12;border:1px solid var(--line);border-radius:10px;padding:.
 </form>
 <p class="muted" id="runmsg"></p>
 <pre id="log" hidden></pre></section>
+<section><h2>Attack mode</h2>
+<div class="grid" style="margin-bottom:.8rem">
+<label>Min signal (dBm)<input id="amin" type="number" value="-80"></label>
+<label>Encryption<select id="aenc"><option value="">any</option><option value="wep">WEP</option><option value="wpa,wpa2">WPA/WPA2</option><option value="wpa3">WPA3</option><option value="open">Open</option></select></label>
+<label>Scan band<select id="aband"><option value="">default</option><option value="bg">2.4 GHz</option><option value="a">5 GHz</option><option value="abg">both</option></select></label>
+<label>Limit<input id="alimit" type="number" value="3"></label>
+</div>
+<button id="loadtargets" type="button">Load targets from the latest recon</button>
+<table style="margin-top:.8rem"><thead><tr><th></th><th>BSSID</th><th>ESSID</th><th>CH</th><th>PWR</th><th>ENC</th><th>Clients</th></tr></thead><tbody id="targets"><tr><td colspan="7">No targets loaded.</td></tr></tbody></table>
+<button id="startattack" type="button" style="margin-top:.8rem">Attack selected targets</button>
+<p class="muted" id="attackmsg"></p>
+<pre id="attacklog" hidden></pre></section>
 <section><h2>Features</h2><div class="grid" id="features"></div></section>
 <section><h2>Tools</h2><table><thead><tr><th>Binary</th><th>Purpose</th><th>Status</th><th>Version</th></tr></thead><tbody id="tools"></tbody></table></section>
 <section><h2>Sessions</h2><table><thead><tr><th>ID</th><th>Started</th><th>Interface</th><th>Mode</th><th>Risk</th><th></th></tr></thead><tbody id="sessions"></tbody></table></section>
@@ -135,12 +149,72 @@ $('runform').addEventListener('submit', async (e) => {
     source.onerror = () => { source.close(); loadSessions(); };
   } catch (err) { $('runmsg').textContent = 'failed: ' + err.message; }
 });
+let targetRows = [];
+async function loadTargets() {
+  const params = new URLSearchParams();
+  const min = $('amin').value; if (min) params.set('min_signal', min);
+  const enc = $('aenc').value; if (enc) params.set('encryption', enc);
+  const data = await api('/api/targets?' + params.toString());
+  targetRows = data.targets;
+  $('targets').innerHTML = targetRows.length ? targetRows.map((t, i) => `<tr>
+    <td><input type="checkbox" class="tt" data-bssid="${t.bssid}" ${i < 3 ? 'checked' : ''}></td>
+    <td><code>${t.bssid}</code></td><td>${t.essid}</td><td>${t.channel}</td>
+    <td>${t.power}</td><td>${t.encryption}</td><td>${t.clients}</td></tr>`).join('')
+    : '<tr><td colspan="7">No targets: run a recon first (with --execute) or open a scan with data.</td></tr>';
+}
+async function startAttack() {
+  const selected = Array.from(document.querySelectorAll('.tt:checked')).map(box => box.dataset.bssid);
+  if (!selected.length) { $('attackmsg').textContent = 'select at least one target'; return; }
+  const log = $('attacklog'); log.hidden = false; log.textContent = '';
+  $('attackmsg').textContent = 'starting...';
+  const body = {
+    targets: selected,
+    min_signal: parseInt($('amin').value) || null,
+    dry_run: $('dryrun').value === 'true',
+    band: $('aband').value || null,
+    limit: parseInt($('alimit').value) || null
+  };
+  try {
+    const out = await api('/api/attack', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const id = out.session.id;
+    $('attackmsg').innerHTML = `attack session <code>${id}</code> running · <a href="/api/sessions/${id}/report?format=html" target="_blank">report</a>`;
+    const source = new EventSource('/api/sessions/' + id + '/events');
+    source.onmessage = (msg) => {
+      const ev = JSON.parse(msg.data);
+      log.textContent += `[${ev.ts.slice(11,19)}] ${ev.level.padEnd(7)} ${ev.message}\n`;
+      log.scrollTop = log.scrollHeight;
+    };
+    source.addEventListener('done', async () => {
+      source.close();
+      const progress = await api('/api/sessions/' + id + '/attack');
+      $('attackmsg').innerHTML = `session <code>${id}</code> finished · ${progress.progress.done}/${progress.progress.total} targets done · <a href="/api/sessions/${id}/report?format=html" target="_blank">report</a>`;
+      loadSessions();
+    });
+    source.onerror = () => { source.close(); loadSessions(); };
+  } catch (err) { $('attackmsg').textContent = 'failed: ' + err.message; }
+}
+$('loadtargets').addEventListener('click', () => loadTargets().catch(err => $('attackmsg').textContent = err.message));
+$('startattack').addEventListener('click', () => startAttack());
 loadStatus(); loadSessions();
 </script></body></html>"""
 
 
 class FeatureToggle(BaseModel):
     enabled: bool
+
+
+class AttackRequest(BaseModel):
+    targets: List[str] = Field(default_factory=list)
+    min_signal: Optional[int] = None
+    encryption: Optional[str] = None
+    hide_hidden: bool = False
+    limit: Optional[int] = None
+    dry_run: Optional[bool] = None
+    band: Optional[str] = None
+    wps: bool = True
+    pmf: bool = True
+    crack: bool = False
+    wordlist: Optional[str] = None
 
 
 class RunRequest(BaseModel):
@@ -326,6 +400,71 @@ def create_app(engine: AuditEngine) -> FastAPI:
         except (ValueError, KeyError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return JSONResponse(outcome.to_dict())
+
+    @app.get("/api/targets", dependencies=[Depends(auth)])
+    def targets(
+        min_signal: Optional[int] = Query(default=None),
+        encryption: Optional[str] = Query(default=None),
+        hide_hidden: bool = Query(default=False),
+        limit: Optional[int] = Query(default=None),
+    ) -> JSONResponse:
+        wanted = {item.strip().lower() for item in encryption.split(",") if item.strip()} if encryption else None
+        pool = picker.candidates(engine.latest_targets(), min_signal, wanted, hide_hidden, limit)
+        return JSONResponse({"targets": [item.to_dict() for item in pool], "count": len(pool)})
+
+    @app.post("/api/attack", dependencies=[Depends(auth)])
+    def start_attack(request: AttackRequest) -> JSONResponse:
+        if not engine.config.authorized:
+            raise HTTPException(status_code=403, detail="dashboard was started without --authorized")
+        if request.dry_run is not None:
+            engine.config.dry_run = request.dry_run
+        wanted = {item.strip().lower() for item in request.encryption.split(",") if item.strip()} if request.encryption else None
+        pool = picker.candidates(engine.latest_targets(), request.min_signal, wanted, request.hide_hidden)
+        if request.targets:
+            selected = {item.lower() for item in request.targets}
+            chosen = [item for item in pool if item.bssid.lower() in selected]
+        else:
+            chosen = pool[: request.limit or 3]
+        if not chosen:
+            raise HTTPException(status_code=400, detail="no targets: run a recon capture first or adjust the filters")
+        session = engine.create_session(mode="attack")
+        session_id = session.id
+        options = {"band": request.band} if request.band else {}
+
+        def work() -> None:
+            try:
+                attack_flow.run_chain(
+                    engine,
+                    session,
+                    targets=chosen,
+                    options=options,
+                    wps=request.wps,
+                    pmf=request.pmf,
+                    crack=request.crack,
+                    wordlist=request.wordlist,
+                    logger=lambda message: engine.store.log(session_id, message, "debug"),
+                )
+            except Exception as error:  # noqa: BLE001 - surface it in the log
+                engine.store.log(session_id, f"attack failed: {error}", "error")
+                engine.store.finish_session(session_id)
+
+        threading.Thread(target=work, daemon=True, name=f"nox-attack-{session_id}").start()
+        return JSONResponse(
+            {
+                "session": session.to_dict(),
+                "targets": [item.to_dict() for item in chosen],
+                "events": f"/api/sessions/{session_id}/events",
+                "progress": f"/api/sessions/{session_id}/attack",
+            }
+        )
+
+    @app.get("/api/sessions/{session_id}/attack", dependencies=[Depends(auth)])
+    def attack_progress(session_id: str) -> JSONResponse:
+        if engine.store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+        return JSONResponse(
+            {"progress": engine.store.attack_progress(session_id), "targets": engine.store.attack_targets(session_id)}
+        )
 
     return app
 

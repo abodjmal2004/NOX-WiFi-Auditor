@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Sequence
 from . import __version__
 from .core.dependencies import check_tools, doctor_text, missing_required, platform_supported
 from .engine.capabilities import doctor_text as engine_doctor_text
+from .engine import attack as attack_flow
 from .engine import picker
 from .engine.config import FEATURES, PROFILES, NoxConfig
 from .engine.engine import AuditEngine
@@ -194,6 +195,9 @@ def build_parser() -> argparse.ArgumentParser:
     attack.add_argument("--from-json", help="use a scan JSON instead of a live recon capture")
     attack.add_argument("--no-wps", action="store_true", help="skip the WPS pixie-dust step")
     attack.add_argument("--no-crack", action="store_true", help="skip hashcat on the new captures")
+    attack.add_argument("--no-pmf", action="store_true", help="skip the PMF/802.11w check in the chain")
+    attack.add_argument("--band", choices=("bg", "a", "abg"), help="scan band: bg (2.4 GHz), a (5 GHz) or abg (both)")
+    attack.add_argument("--resume", metavar="SESSION", help="resume the pending targets of an attack session")
     attack.add_argument("--wordlist", default="/usr/share/wordlists/rockyou.txt", help="wordlist for hashcat")
     attack.add_argument("-f", "--format", choices=FORMATS, default="md", help="report format (default md)")
     attack.add_argument("-o", "--output", help="write the attack report to this file")
@@ -507,9 +511,34 @@ def cmd_attack(args: argparse.Namespace) -> int:
         print("Refusing to attack: pass --authorized after confirming you have written permission.", file=sys.stderr)
         return 2
     engine = _engine(config)
-    session = engine.create_session(mode="attack", notes=args.notes)
+    say = lambda message: print(message, file=sys.stderr)  # noqa: E731
+    options: Dict[str, str] = {}
+    if args.band:
+        options["band"] = args.band
 
-    targets = []
+    if args.resume:
+        session = engine.store.get_session(args.resume)
+        if session is None:
+            print(f"unknown session: {args.resume}", file=sys.stderr)
+            return 1
+        pending = engine.store.pending_attack_targets(session.id)
+        if not pending:
+            print(f"session {session.id} has no pending targets", file=sys.stderr)
+            return 0
+        chosen = attack_flow.targets_from_dicts(pending)
+        print(picker.format_table(chosen))
+        attack_flow.run_chain(
+            engine, session, targets=None, options=options,
+            wps=not args.no_wps, wpa3=True, pmf=not args.no_pmf,
+            crack=not args.no_crack, wordlist=args.wordlist, logger=say,
+        )
+        report = AuditReport.from_export(engine.export(session.id), targets=chosen, tool_version=__version__)
+        _write(report.render(args.format), args.output)
+        print(f"resumed session {session.id}: {len(chosen)} pending target(s)", file=sys.stderr)
+        return 0
+
+    session = engine.create_session(mode="attack", notes=args.notes)
+    targets: List[Target] = []
     if args.from_json:
         try:
             targets = ScanReport.from_json(Path(args.from_json).read_text(encoding="utf-8")).targets
@@ -517,7 +546,7 @@ def cmd_attack(args: argparse.Namespace) -> int:
             print(f"could not read scan JSON: {error}", file=sys.stderr)
             return 1
     else:
-        engine.run(modules=["recon"], session=session, mode="attack")
+        engine.run(modules=["recon"], options=options, session=session, mode="attack")
         targets = engine.latest_targets()
 
     pool = picker.candidates(targets, args.min_signal, args.encryption, args.hide_hidden)
@@ -527,31 +556,20 @@ def cmd_attack(args: argparse.Namespace) -> int:
     chosen = picker.select(pool, limit=args.limit) if args.pick else picker.candidates(pool, limit=args.limit)
     print(picker.format_table(chosen))
 
-    for target in chosen:
-        config.add_scope(bssids=[target.bssid])
-        modules = ["pmkid", "handshake"]
-        if config.is_enabled("wpa3"):
-            modules.append("wpa3")
-        if not args.no_wps and config.is_enabled("wps"):
-            modules.append("wps-pixie")
-        print(f"\n== {target.essid} ({target.bssid}) on channel {target.channel}", file=sys.stderr)
-        engine.run(modules=modules, target=target, session=session, mode="attack")
-
-    if not args.no_crack and config.is_enabled("crack"):
-        for hashes in sorted(engine.output_dir.glob("*.22000")):
-            print(f"\n== cracking {hashes.name}", file=sys.stderr)
-            try:
-                engine.run(modules=["crack"], options={"hash_file": str(hashes), "wordlist": args.wordlist},
-                           session=session, mode="attack")
-            except ValueError as error:
-                print(f"crack skipped: {error}", file=sys.stderr)
-
-    engine.store.finish_session(session.id)
-    exported = engine.export(session.id)
-    report = AuditReport.from_export(exported, targets=chosen, tool_version=__version__)
+    result = attack_flow.run_chain(
+        engine, session, targets=chosen, options=options,
+        wps=not args.no_wps, wpa3=True, pmf=not args.no_pmf,
+        crack=not args.no_crack, wordlist=args.wordlist, logger=say,
+    )
+    report = AuditReport.from_export(engine.export(session.id), targets=chosen, tool_version=__version__)
     _write(report.render(args.format), args.output)
-    findings = exported.get("findings") or []
-    print(f"\nsession {session.id}: {len(findings)} findings, {len(chosen)} target(s) attacked", file=sys.stderr)
+    progress = result["progress"]
+    findings = engine.export(session.id).get("findings") or []
+    print(
+        f"\nsession {session.id}: {len(findings)} findings, "
+        f"{progress['done']} target(s) done, {progress['failed']} failed, {progress['skipped']} skipped",
+        file=sys.stderr,
+    )
     return 0
 
 

@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-08
+
+The parity release: the three things Wifite2 and Airgeddon operators expect and
+NOX did not have yet — resumable attacks, the attack flow in the dashboard, and
+the advanced radio features.
+
+### Added
+- Session-backed attack plans: `attack_targets` records every chosen BSSID
+  (`pending`, `running`, `done`, `failed`, `skipped`), `attack --resume SESSION`
+  continues exactly the pending and failed targets, and `show`/export includes
+  the plan and its progress.
+- `nox.engine.attack`: the chain (PMKID, handshake, WPA3, PMF, WPS, hashcat)
+  shared by the CLI and the dashboard, so both run the same code.
+- Dashboard "Attack mode": load targets from the latest recon, filter by
+  signal, encryption and band, tick targets, start the chain and watch the live
+  log. New endpoints `GET /api/targets`, `POST /api/attack` and
+  `GET /api/sessions/{id}/attack`.
+- 5 GHz: `attack --band a|abg` and `recon --option band=...`, plus
+  `--option channel=N` to pin a channel (channel hopping is airodump-ng's).
+- `pmf` module: parse `iw scan` and report 802.11w state per AP (required,
+  transition/MFP-capable, absent) — an honest assessment, not a bypass claim.
+- `karma` module: hostapd-mana karma AP answering every probe request
+  (opt-in, `evil_twin` feature), credentials log included.
+
+### Changed
+- `attack` is now a thin wrapper around the shared orchestration; failures on
+  one target are recorded and the chain continues with the next.
+
 ## [2.2.0] - 2026-12-08
 
 The operator-experience release: NOX now does what people actually use Wifite2
@@ -177,6 +205,7 @@ everything below is new around it.
 - Duplicate inline CSV parsing in the interactive scanner is kept for live
   display, but the canonical parser is now `nox.parser`.
 
+[2.3.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.3.0
 [2.2.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.2.0
 [2.1.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.1.0
 [2.0.2]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.2

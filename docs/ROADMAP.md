@@ -74,8 +74,9 @@ report, with a clean Python API and tests.
 - [x] WPA3-SAE and transition-mode downgrade assessment
 - [x] Captive portal scenarios with a logging portal server
 - [x] Beacon flood (mdk4) and wordlist merge/filter/time estimates
-- [ ] Resume an interrupted attack from its session
-- [ ] Same attack flow from the web dashboard
+- [x] Resume an interrupted attack from its session (v2.3)
+- [x] Same attack flow from the web dashboard (v2.3)
+- [x] 5 GHz / `--band abg` scanning, PMF state per AP, karma attack (v2.3)
 
 ## Stability plan
 

@@ -17,6 +17,8 @@ from .recon import ReconModule
 from .responder import ResponderModule
 from .beacon import BeaconFloodModule
 from .interface import InterfaceModule
+from .karma import KarmaModule
+from .pmf import PmfModule
 from .wpa3 import Wpa3Module
 from .wps import WpsBruteModule, WpsPixieModule, WpsScanModule
 
@@ -30,6 +32,8 @@ MODULES: List[Module] = [
     WpsPixieModule(),
     WpsBruteModule(),
     InterfaceModule(),
+    PmfModule(),
+    KarmaModule(),
     Wpa3Module(),
     BeaconFloodModule(),
     EvilTwinModule(),

@@ -43,6 +43,11 @@ with extra setup or a limited version, **no** = not part of the project.
 | Captive portal scenarios with credential logging | yes | no | no | yes | yes | no | no | no | no |
 | Beacon flood | yes (mdk4) | no | no | yes | no | no | partial | no | no |
 | Wordlist merge/dedupe/time estimate | yes | no | partial | no | no | no | no | no | no |
+| Resumable attacks from the session | yes | yes | partial | no | no | no | no | no | no |
+| Attack flow from the web dashboard | yes | no | no | no | no | no | no | no | no |
+| 5 GHz / dual-band scanning | yes | partial | yes | yes | no | yes | yes | partial | no |
+| PMF (802.11w) state per AP | yes | no | no | no | no | no | yes | no | no |
+| Karma AP (hostapd-mana) | yes | no | partial | yes | no | no | no | no | yes |
 
 ## Where each tool is stronger, and what NOX does about it
 

@@ -43,7 +43,7 @@ Airgeddon, Wifiphisher, aircrack-ng, hcxdumptool, Kismet and Responder.
 
 | Area | What NOX does |
 | --- | --- |
-| Attack mode | one command: recon → ranked target table → pick targets → PMKID + handshake + WPA3 + WPS → hashcat → report |
+| Attack mode | one command: recon (2.4/5 GHz) → ranked target table → pick targets → PMKID + handshake + WPA3 + PMF + WPS → hashcat → report, resumable from the session |
 | Interface prep | kill interfering services, monitor/managed mode, MAC randomise/restore, injection test |
 | Discovery | airodump-ng capture with encryption findings; hidden SSID detection |
 | Passive | Kismet headless capture, `.netxml` import, GPS, GeoJSON map export, duplicate-SSID (evil twin) detection |
@@ -51,9 +51,11 @@ Airgeddon, Wifiphisher, aircrack-ng, hcxdumptool, Kismet and Responder.
 | Handshake | channel-targeted capture, bounded deauth, hashcat 22000 conversion |
 | Deauth test | capped burst that proves 802.11w/MFP is missing (opt-in) |
 | WPA3 | SAE-only detection, transition-mode downgrade with forced WPA2 handshake (opt-in) |
+| PMF | 802.11w state per AP: required, transition (MFP-capable) or absent |
 | WPS | wash discovery, reaver pixie dust and lock-aware PIN brute force (opt-in) |
 | Evil twin | generated hostapd + dnsmasq + captive portal with four scenarios, and submitted-credential findings (opt-in) |
 | Beacon flood | mdk4 beacon flood with a logged SSID list, to test client behaviour (opt-in) |
+| Karma | hostapd-mana karma AP that answers every probe request (opt-in) |
 | Enterprise | hostapd-mana profile, EAP identity capture and MSCHAPv2 challenge findings (opt-in) |
 | Responder | LLMNR/NBT-NS/mDNS poisoning, analyze mode by default, per-protocol hash findings (opt-in) |
 | Cracking | hashcat 22000/2500 with potfile, rules and masks |
@@ -242,6 +244,25 @@ automatically — you chose it, so it is in scope. The chain per target is PMKID
 handshake, WPA3 (when the feature is on) and WPS pixie dust (unless `--no-wps`),
 followed by hashcat on every `.22000` file (unless `--no-crack`).
 
+Scan 5 GHz as well with `--band a` (5 GHz only) or `--band abg` (both bands;
+airodump-ng hops channels for you), and pin one channel with
+`--option channel=36`.
+
+**Interrupted?** The plan is written to the session before the first command:
+each target is `pending`, `running`, `done`, `failed` or `skipped`, and
+`--resume` picks up exactly the pending and failed ones.
+
+```bash
+nox-auditor attack --authorized --resume 94f8629aa495
+nox-auditor show 94f8629aa495          # attack_targets + progress in the JSON
+```
+
+**From the dashboard** the same flow is a button: *Load targets from the latest
+recon* fills a table with checkboxes (signal, encryption and band filters), and
+*Attack selected targets* streams the session log exactly like a normal run and
+links the report when it finishes. The REST side is `GET /api/targets`,
+`POST /api/attack` and `GET /api/sessions/{id}/attack`.
+
 Before the first capture, prepare the card the same way the other suites do:
 
 ```bash
@@ -363,6 +384,14 @@ address on localhost.
 A background run streaming into the dashboard: every module, every command and
 every skip reason appears as it happens.
 
+Attack mode in the same dashboard: pick the targets (5 GHz channels included),
+tick them and start the chain; the log streams under the table and ends with a
+link to the report.
+
+![Attack mode target picker in the dashboard](assets/screenshots/attack-mode.png)
+
+![Attack chain running from the dashboard](assets/screenshots/attack-log.png)
+
 ![NOX audit report](assets/screenshots/report.png)
 
 The same run as a report, with findings, risk score, grade, networks and captures.
@@ -419,6 +448,9 @@ print(ScanReport.create("wlan0mon", targets).to_markdown())
 - [x] Attack mode with ranked target picker, interface prep and wordlist tools (v2.2).
 - [x] WPA3/transition-mode downgrade checks and beacon flood (v2.2).
 - [x] Captive portal scenarios with logged, masked credential findings (v2.2).
+- [x] Resumable attacks: the plan lives in the session, `--resume` finishes the pending targets (v2.3).
+- [x] Attack flow in the web dashboard: target table, selection, live log (v2.3).
+- [x] 5 GHz / `--band abg` scanning, PMF state per AP and the karma attack (v2.3).
 - [ ] Multi-interface simultaneous scanning and attacking.
 - [ ] PDF export and a YAML profile file.
 

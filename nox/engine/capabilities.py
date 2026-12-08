@@ -37,7 +37,7 @@ TOOLS: Dict[str, Tool] = {
     "reaver": Tool("reaver", "WPS attacks", "reaver", ("wps",), version_args=None),
     "bully": Tool("bully", "WPS pixie dust alternative", "bully", ("wps",), optional=True),
     "hostapd": Tool("hostapd", "rogue access point", "hostapd", ("evil_twin",), version_args=("-v",)),
-    "hostapd-mana": Tool("hostapd-mana", "EAP/enterprise rogue AP", "hostapd-mana", ("enterprise",)),
+    "hostapd-mana": Tool("hostapd-mana", "EAP/enterprise rogue AP and karma", "hostapd-mana", ("enterprise", "evil_twin")),
     "dnsmasq": Tool("dnsmasq", "DHCP/DNS for rogue AP", "dnsmasq", ("evil_twin", "enterprise")),
     "kismet": Tool("kismet", "passive wireless monitoring", "kismet", ("passive",)),
     "bettercap": Tool("bettercap", "MITM and WiFi caplets", "bettercap", ("bettercap",)),
