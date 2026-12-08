@@ -58,6 +58,18 @@ def target():
     return Target("aa:bb:cc:dd:ee:ff", "6", -50, "WPA2", "LabNet")
 
 
+def make_web_client(engine):
+    """TestClient only exists when fastapi *and* httpx are installed."""
+    pytest.importorskip("fastapi")
+    try:
+        from fastapi.testclient import TestClient
+    except Exception:  # pragma: no cover - depends on starlette/httpx pairing
+        pytest.skip("fastapi TestClient dependencies are not installed")
+    from nox.engine.web import create_app
+
+    return TestClient(create_app(engine))
+
+
 # -- WPS ------------------------------------------------------------------
 def test_parse_wash_rows():
     text = "AA:BB:CC:DD:EE:FF 6 -52 2.0 Yes TP-Link LabNet\n"
@@ -358,14 +370,9 @@ def test_cli_audit_profile_quick(tmp_path):
 
 
 def test_plugin_source_is_reported_in_web_api(tmp_path):
-    fastapi = pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient  # noqa: F401
-
-    from nox.engine.web import create_app
-
     (tmp_path / "hello.py").write_text(PLUGIN_CODE, encoding="utf-8")
     engine, _ = make_engine(tmp_path / "out", plugin_dirs=[str(tmp_path)])
-    test_client = TestClient(create_app(engine))
+    test_client = make_web_client(engine)
     payload = test_client.get("/api/plugins").json()
     names_seen = {item["name"]: item for item in payload["modules"]}
     assert "hello" in names_seen
@@ -374,13 +381,8 @@ def test_plugin_source_is_reported_in_web_api(tmp_path):
 
 
 def test_background_run_streams_events(tmp_path):
-    pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
-
-    from nox.engine.web import create_app
-
     engine, _ = make_engine(tmp_path)
-    test_client = TestClient(create_app(engine))
+    test_client = make_web_client(engine)
     response = test_client.post("/api/run", json={"modules": ["recon"], "background": True})
     assert response.status_code == 200
     payload = response.json()
@@ -395,13 +397,8 @@ def test_background_run_streams_events(tmp_path):
 
 
 def test_events_for_unknown_session_is_404(tmp_path):
-    pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
-
-    from nox.engine.web import create_app
-
     engine, _ = make_engine(tmp_path)
-    assert TestClient(create_app(engine)).get("/api/sessions/nope/events").status_code == 404
+    assert make_web_client(engine).get("/api/sessions/nope/events").status_code == 404
 
 
 def test_explicit_modules_win_over_profile(tmp_path):
