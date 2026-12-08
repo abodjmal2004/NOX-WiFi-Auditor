@@ -68,6 +68,15 @@ report, with a clean Python API and tests.
 - [ ] Debian/Kali package and a Docker image with the toolchain
 - [ ] Comparison page in the README against the tools above
 
+### Phase 7 - Operator experience (v2.2)
+- [x] `attack` command: scan, ranked target picker, per-target chain, hashcat, report
+- [x] Interface preparation: monitor mode, MAC randomisation, injection test
+- [x] WPA3-SAE and transition-mode downgrade assessment
+- [x] Captive portal scenarios with a logging portal server
+- [x] Beacon flood (mdk4) and wordlist merge/filter/time estimates
+- [ ] Resume an interrupted attack from its session
+- [ ] Same attack flow from the web dashboard
+
 ## Stability plan
 
 - CI: ruff + pytest on Python 3.9-3.13 for every push.

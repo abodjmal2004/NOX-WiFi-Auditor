@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Sequence
 from . import __version__
 from .core.dependencies import check_tools, doctor_text, missing_required, platform_supported
 from .engine.capabilities import doctor_text as engine_doctor_text
+from .engine import picker
 from .engine.config import FEATURES, PROFILES, NoxConfig
 from .engine.engine import AuditEngine
 from .engine.modules import all_modules, names as module_names
@@ -181,6 +182,31 @@ def build_parser() -> argparse.ArgumentParser:
     plugins_cmd.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
                              help="directory to inspect (repeatable)")
     plugins_cmd.add_argument("--json", action="store_true", help="machine readable output")
+
+    attack = sub.add_parser("attack", help="scan, pick targets and run the full chain (Wifite-style)")
+    _add_config_args(attack)
+    attack.add_argument("-i", "--interface", help="wireless interface in monitor mode")
+    attack.add_argument("--execute", action="store_true", help="really run commands (default: dry run)")
+    attack.add_argument("--no-dry-run", dest="dry_run", action="store_false", default=None, help="same as --execute")
+    _add_report_filters(attack)
+    attack.add_argument("--limit", type=int, default=3, help="how many targets to attack (default 3)")
+    attack.add_argument("--pick", action="store_true", help="choose targets from a numbered table")
+    attack.add_argument("--from-json", help="use a scan JSON instead of a live recon capture")
+    attack.add_argument("--no-wps", action="store_true", help="skip the WPS pixie-dust step")
+    attack.add_argument("--no-crack", action="store_true", help="skip hashcat on the new captures")
+    attack.add_argument("--wordlist", default="/usr/share/wordlists/rockyou.txt", help="wordlist for hashcat")
+    attack.add_argument("-f", "--format", choices=FORMATS, default="md", help="report format (default md)")
+    attack.add_argument("-o", "--output", help="write the attack report to this file")
+    attack.add_argument("--notes", default="", help="free-form note stored with the session")
+
+    wordlist = sub.add_parser("wordlist", help="merge, dedupe and filter wordlists for hashcat")
+    wordlist.add_argument("inputs", nargs="+", help="one or more wordlists")
+    wordlist.add_argument("--min-length", type=int, default=0, help="drop shorter words")
+    wordlist.add_argument("--max-length", type=int, default=0, help="drop longer words")
+    wordlist.add_argument("--keep-duplicates", action="store_true", help="do not deduplicate")
+    wordlist.add_argument("-o", "--output", help="write the merged list here")
+    wordlist.add_argument("--stats", action="store_true", help="print statistics")
+    wordlist.add_argument("--json", action="store_true", help="machine readable statistics")
 
     geojson = sub.add_parser("geojson", help="export Kismet captures with GPS as a GeoJSON map layer")
     geojson.add_argument("--out-dir", help="directory that holds kismet-*.netxml")
@@ -451,6 +477,84 @@ def cmd_geojson(args: argparse.Namespace) -> int:
     return 0 if features else 1
 
 
+def cmd_wordlist(args: argparse.Namespace) -> int:
+    from . import wordlist as wordlists
+
+    paths = [Path(item).expanduser() for item in args.inputs]
+    missing = [str(path) for path in paths if not path.exists()]
+    if missing:
+        print("wordlist not found: " + ", ".join(missing), file=sys.stderr)
+        return 1
+    words = wordlists.merge(paths, args.min_length, args.max_length, dedupe=not args.keep_duplicates)
+    if not words:
+        print("no words left after filtering", file=sys.stderr)
+        return 1
+    if args.output:
+        written = wordlists.write(Path(args.output).expanduser(), words)
+        print(f"wrote {len(words)} words to {written}")
+    elif not args.stats and not args.json:
+        print("\n".join(words))
+    if args.stats or args.json:
+        report = wordlists.stats(words)
+        print(json.dumps(report, indent=2) if args.json else "\n".join(f"{key:24} {value}" for key, value in report.items()))
+    return 0
+
+
+def cmd_attack(args: argparse.Namespace) -> int:
+    config = _load_config(args)
+    config.dry_run = not bool(args.execute or args.dry_run is False)
+    if not config.authorized:
+        print("Refusing to attack: pass --authorized after confirming you have written permission.", file=sys.stderr)
+        return 2
+    engine = _engine(config)
+    session = engine.create_session(mode="attack", notes=args.notes)
+
+    targets = []
+    if args.from_json:
+        try:
+            targets = ScanReport.from_json(Path(args.from_json).read_text(encoding="utf-8")).targets
+        except (OSError, ValueError) as error:
+            print(f"could not read scan JSON: {error}", file=sys.stderr)
+            return 1
+    else:
+        engine.run(modules=["recon"], session=session, mode="attack")
+        targets = engine.latest_targets()
+
+    pool = picker.candidates(targets, args.min_signal, args.encryption, args.hide_hidden)
+    if not pool:
+        print("no targets: nothing was captured (dry runs do not scan). Pass --from-json scan.json or run with --execute.", file=sys.stderr)
+        return 1
+    chosen = picker.select(pool, limit=args.limit) if args.pick else picker.candidates(pool, limit=args.limit)
+    print(picker.format_table(chosen))
+
+    for target in chosen:
+        config.add_scope(bssids=[target.bssid])
+        modules = ["pmkid", "handshake"]
+        if config.is_enabled("wpa3"):
+            modules.append("wpa3")
+        if not args.no_wps and config.is_enabled("wps"):
+            modules.append("wps-pixie")
+        print(f"\n== {target.essid} ({target.bssid}) on channel {target.channel}", file=sys.stderr)
+        engine.run(modules=modules, target=target, session=session, mode="attack")
+
+    if not args.no_crack and config.is_enabled("crack"):
+        for hashes in sorted(engine.output_dir.glob("*.22000")):
+            print(f"\n== cracking {hashes.name}", file=sys.stderr)
+            try:
+                engine.run(modules=["crack"], options={"hash_file": str(hashes), "wordlist": args.wordlist},
+                           session=session, mode="attack")
+            except ValueError as error:
+                print(f"crack skipped: {error}", file=sys.stderr)
+
+    engine.store.finish_session(session.id)
+    exported = engine.export(session.id)
+    report = AuditReport.from_export(exported, targets=chosen, tool_version=__version__)
+    _write(report.render(args.format), args.output)
+    findings = exported.get("findings") or []
+    print(f"\nsession {session.id}: {len(findings)} findings, {len(chosen)} target(s) attacked", file=sys.stderr)
+    return 0
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     config = _load_config(args)
     config.dry_run = True
@@ -528,6 +632,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "modules": cmd_modules,
         "plugins": cmd_plugins,
         "geojson": cmd_geojson,
+        "attack": cmd_attack,
+        "wordlist": cmd_wordlist,
         "plan": cmd_plan,
         "audit": cmd_audit,
         "sessions": cmd_sessions,

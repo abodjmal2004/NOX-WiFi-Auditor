@@ -43,16 +43,21 @@ Airgeddon, Wifiphisher, aircrack-ng, hcxdumptool, Kismet and Responder.
 
 | Area | What NOX does |
 | --- | --- |
+| Attack mode | one command: recon → ranked target table → pick targets → PMKID + handshake + WPA3 + WPS → hashcat → report |
+| Interface prep | kill interfering services, monitor/managed mode, MAC randomise/restore, injection test |
 | Discovery | airodump-ng capture with encryption findings; hidden SSID detection |
 | Passive | Kismet headless capture, `.netxml` import, GPS, GeoJSON map export, duplicate-SSID (evil twin) detection |
 | PMKID | hcxdumptool capture, hcxpcapngtool conversion, hash count findings |
 | Handshake | channel-targeted capture, bounded deauth, hashcat 22000 conversion |
 | Deauth test | capped burst that proves 802.11w/MFP is missing (opt-in) |
+| WPA3 | SAE-only detection, transition-mode downgrade with forced WPA2 handshake (opt-in) |
 | WPS | wash discovery, reaver pixie dust and lock-aware PIN brute force (opt-in) |
-| Evil twin | generated hostapd + dnsmasq + captive portal set (opt-in) |
+| Evil twin | generated hostapd + dnsmasq + captive portal with four scenarios, and submitted-credential findings (opt-in) |
+| Beacon flood | mdk4 beacon flood with a logged SSID list, to test client behaviour (opt-in) |
 | Enterprise | hostapd-mana profile, EAP identity capture and MSCHAPv2 challenge findings (opt-in) |
 | Responder | LLMNR/NBT-NS/mDNS poisoning, analyze mode by default, per-protocol hash findings (opt-in) |
 | Cracking | hashcat 22000/2500 with potfile, rules and masks |
+| Wordlists | merge, dedupe and length-filter wordlists with time estimates before cracking |
 | MITM | bettercap caplet generation |
 | Reporting | one JSON/Markdown/HTML report with findings, risk score and grade |
 | Dashboard | REST API and single-page web UI with live feature toggles and a streaming run log (SSE) |
@@ -213,6 +218,74 @@ nox-auditor audit --profile full --authorized --execute --scope-ssid HomeLab
 `-m/--module` always wins over a profile, so you can start from `quick` and add
 one module.
 
+### Attack mode: one command, Wifite-style
+
+`attack` scans, ranks the networks it found, lets you pick targets, runs the
+capture chain on each of them and cracks whatever it caught — all in one
+session, so the report covers the whole engagement.
+
+```bash
+# See the whole plan first (dry run, nothing is transmitted)
+nox-auditor attack --authorized --limit 3
+
+# Real run on your lab, choosing targets from a numbered table
+sudo nox-auditor attack -i wlan0mon --authorized --execute --pick \
+  --min-signal -70 --encryption wpa2,wpa3 --limit 2 -f html -o attack.html
+
+# Replay an earlier scan instead of scanning again
+nox-auditor attack --authorized --from-json scan.json --pick --no-wps
+```
+
+The ranked table puts weak ciphers first (WEP → WPA → WPA2 → WPA3 → Open) and
+then the strongest signal, and every picked BSSID is added to the scope
+automatically — you chose it, so it is in scope. The chain per target is PMKID,
+handshake, WPA3 (when the feature is on) and WPS pixie dust (unless `--no-wps`),
+followed by hashcat on every `.22000` file (unless `--no-crack`).
+
+Before the first capture, prepare the card the same way the other suites do:
+
+```bash
+sudo nox-auditor audit -m interface --authorized --execute \
+  --option mac=random --option injection_test=1
+```
+
+That stops NetworkManager/wpa_supplicant, switches the interface to monitor
+mode, randomises the MAC and verifies injection — each step recorded in the
+session.
+
+### Captive portal scenarios
+
+The evil-twin module now writes a working portal instead of a static page:
+`portal.html`, `success.html` and a stdlib-only `portal_server.py` that logs
+every submitted form to `portal-creds.log` and redirects to the success page.
+Every submission becomes a masked finding.
+
+```bash
+sudo nox-auditor audit -m evil-twin --bssid aa:bb:cc:dd:ee:ff --channel 6 \
+  --scope-bssid aa:bb:cc:dd:ee:ff --authorized --execute \
+  --option portal=router-update --option portal_port=80
+```
+
+| `--option portal=` | The page claims |
+| --- | --- |
+| `default` | the network needs a quick confirmation |
+| `router-update` | a critical firmware update needs the router password |
+| `wifi-password` | the Wi-Fi password changed and must be re-entered |
+| `staff-login` | a corporate single sign-on is required |
+
+Only use these against networks and people who agreed to the test — the portal
+captures real credentials, which is exactly why the report masks them.
+
+### Wordlists before hashcat
+
+```bash
+nox-auditor wordlist rockyou.txt common-passwords.txt --min-length 8 -o wpa.txt --stats
+```
+
+`wordlist` merges, deduplicates and filters by length, and prints word count,
+length range and an estimated cracking time at 100k H/s so you know what you
+are starting before hashcat does.
+
 ### Plugins: your module, next to the built-ins
 
 A plugin is a normal `Module` subclass exported as `MODULES` (or `module`) from a
@@ -343,6 +416,9 @@ print(ScanReport.create("wlan0mon", targets).to_markdown())
 - [x] Attack profiles: quick / full / stealth (v2.1).
 - [x] GPS and GeoJSON map export from Kismet captures, duplicate-SSID detection (v2.1).
 - [x] WPS PIN brute force with lockout detection (v2.1).
+- [x] Attack mode with ranked target picker, interface prep and wordlist tools (v2.2).
+- [x] WPA3/transition-mode downgrade checks and beacon flood (v2.2).
+- [x] Captive portal scenarios with logged, masked credential findings (v2.2).
 - [ ] Multi-interface simultaneous scanning and attacking.
 - [ ] PDF export and a YAML profile file.
 

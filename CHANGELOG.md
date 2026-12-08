@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-08
+
+The operator-experience release: NOX now does what people actually use Wifite2
+and Airgeddon for — scan, pick a target from a table, run the chain, crack,
+report — with the audit trail kept intact.
+
+### Added
+- `attack` command: recon (or `--from-json scan.json`), a ranked target table
+  (WEP → WPA → WPA2 → WPA3 → Open, then signal), `--pick` with `1,3-5`/`all`
+  selections, an automatic scope entry per chosen BSSID, the per-target chain
+  (PMKID + handshake + WPA3 + WPS pixie dust) and hashcat on every new
+  `.22000` file, ending in one report for the whole engagement.
+- `interface` module: stop NetworkManager/wpa_supplicant, switch monitor or
+  managed mode, randomise/restore/set the MAC (`macchanger`) and verify
+  injection with `aireplay-ng --test`.
+- `wpa3` module: classify SAE-only, transition and WPA2 networks, report
+  SAE-only as safe-by-design, and for transition networks force a WPA2
+  association with a bounded deauth and capture the downgraded handshake.
+- `beacon-flood` module: mdk4 beacon flood with a logged SSID list (opt-in,
+  uses the `deauth` feature flag).
+- Captive portal scenarios: `default`, `router-update`, `wifi-password` and
+  `staff-login`, generated as `portal.html` + `success.html` +
+  `portal_server.py` (stdlib only). Every submitted form is logged locally,
+  reported as a masked critical finding, and registered as a capture.
+- `wordlist` command and `nox.wordlist` helpers: merge, deduplicate, filter by
+  length, and estimate cracking time at 100k H/s.
+- `tests/test_engine_v22.py`: 35 tests for the picker, wordlists, interface
+  module, WPA3 classification/findings, beacon flood, portals and the CLI.
+
+### Changed
+- New feature flags `interface` (on by default) and `wpa3` (off by default,
+  because it sends deauth frames).
+- The evil-twin module now serves the portal and parses its credential log; the
+  old static page is replaced by the scenario templates.
+
 ## [2.1.0] - 2026-12-08
 
 The "close the gap" release: the capabilities that made the established tools
@@ -142,6 +177,7 @@ everything below is new around it.
 - Duplicate inline CSV parsing in the interactive scanner is kept for live
   display, but the canonical parser is now `nox.parser`.
 
+[2.2.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.2.0
 [2.1.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.1.0
 [2.0.2]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.2
 [2.0.1]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.1

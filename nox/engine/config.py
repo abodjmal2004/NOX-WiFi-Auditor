@@ -30,12 +30,14 @@ FEATURES: Dict[str, str] = {
     "responder": "LLMNR/NBT-NS/mDNS poisoning with Responder",
     "crack": "Offline cracking pipeline with hashcat",
     "bettercap": "bettercap caplets for MITM and WiFi recon",
+    "interface": "Monitor mode, MAC change and injection check",
+    "wpa3": "WPA3-SAE and transition-mode downgrade assessment",
     "web": "Web dashboard and REST API",
     "report": "Unified JSON/Markdown/HTML reporting",
 }
 
 #: Features that actively interfere with a network; opt-in only.
-DANGEROUS_FEATURES = frozenset({"deauth", "evil_twin", "enterprise", "responder"})
+DANGEROUS_FEATURES = frozenset({"deauth", "evil_twin", "enterprise", "responder", "wpa3"})
 
 DEFAULT_ENABLED: Dict[str, bool] = {
     name: name not in DANGEROUS_FEATURES for name in FEATURES
@@ -52,7 +54,7 @@ PROFILES: Dict[str, Dict[str, Any]] = {
     "full": {
         "description": "Every module, including active attacks (needs scope)",
         "modules": None,
-        "features": {"deauth": True, "evil_twin": True, "enterprise": True, "responder": True},
+        "features": {"deauth": True, "evil_twin": True, "enterprise": True, "responder": True, "wpa3": True},
     },
     "stealth": {
         "description": "Passive only: Kismet monitoring, no frames transmitted",

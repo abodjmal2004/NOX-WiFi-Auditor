@@ -15,6 +15,9 @@ from .passive import PassiveModule
 from .pmkid import PmkidModule
 from .recon import ReconModule
 from .responder import ResponderModule
+from .beacon import BeaconFloodModule
+from .interface import InterfaceModule
+from .wpa3 import Wpa3Module
 from .wps import WpsBruteModule, WpsPixieModule, WpsScanModule
 
 MODULES: List[Module] = [
@@ -26,6 +29,9 @@ MODULES: List[Module] = [
     WpsScanModule(),
     WpsPixieModule(),
     WpsBruteModule(),
+    InterfaceModule(),
+    Wpa3Module(),
+    BeaconFloodModule(),
     EvilTwinModule(),
     EnterpriseModule(),
     ResponderModule(),

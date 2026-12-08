@@ -36,6 +36,13 @@ with extra setup or a limited version, **no** = not part of the project.
 | Plugin modules (entry points + directories) | yes | no | no | no | no | no | no | no | no |
 | Live run log streaming (SSE) | yes | yes | no | no | no | no | no | yes | no |
 | One-flag attack profiles (quick/full/stealth) | yes | no | yes (menus) | yes (menus) | no | no | no | no | no |
+| One-command attack chain (scan → pick → capture → crack → report) | yes | no | yes | partial | no | no | no | no | no |
+| Ranked, interactive target picker | yes | yes | yes | yes | no | no | no | no | no |
+| Monitor mode + MAC randomisation + injection test | yes | partial | yes | yes | no | no | no | no | no |
+| WPA3 / transition-mode downgrade check | yes | no | partial | partial | no | no | no | no | no |
+| Captive portal scenarios with credential logging | yes | no | no | yes | yes | no | no | no | no |
+| Beacon flood | yes (mdk4) | no | no | yes | no | no | partial | no | no |
+| Wordlist merge/dedupe/time estimate | yes | no | partial | no | no | no | no | no | no |
 
 ## Where each tool is stronger, and what NOX does about it
 
@@ -62,6 +69,16 @@ not do is hand you a map layer and a risk report. NOX parses `.netxml` (includin
 `gps-info`), flags an SSID advertised by several BSSIDs as a probable evil twin,
 and `nox-auditor geojson` exports every located network as a GeoJSON
 `FeatureCollection` for QGIS, kepler.gl or MapLibre.
+
+**Wifite2** wins on flow: scan, pick, attack, crack. NOX's `attack` command copies
+that flow (ranked table, `1,3-5` selection, one chain per target) but keeps the
+part Wifite2 leaves out: the chosen targets are added to the scope, every step is
+recorded, and the result is a report instead of a terminal.
+
+**Wifiphisher** has the best phishing pages. NOX ships four reviewable scenarios
+(`default`, `router-update`, `wifi-password`, `staff-login`) with a stdlib portal
+server that logs submissions into the session directory; each submission becomes
+a masked critical finding in the report.
 
 **Wifiphisher** has polished phishing scenarios. NOX ships a neutral captive
 portal template; scenarios can be added as files without touching code.
