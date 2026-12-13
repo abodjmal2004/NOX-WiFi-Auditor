@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Record the report filter options in the changelog.
 - Publish a Draft 2020-12 schema for scan reports and add optional CLI validation.
 
 ## [2.3.0] - 2026-12-08
