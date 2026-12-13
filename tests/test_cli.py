@@ -87,6 +87,18 @@ def test_report_command_json_roundtrip(tmp_path, capsys):
     assert cli.main(["report", "-i", str(first), "-f", "html", "-o", str(tmp_path / "r.html")]) == 0
 
 
+def test_report_command_validates_json_and_reports_schema_errors(tmp_path, capsys):
+    report_path = tmp_path / "scan.json"
+    assert cli.main(["report", "-i", str(FIXTURE), "-f", "json", "-o", str(report_path)]) == 0
+    assert cli.main(["report", "-i", str(report_path), "--validate", "-f", "json"]) == 0
+
+    invalid = json.loads(report_path.read_text(encoding="utf-8"))
+    invalid["targets"][0]["power"] = "strong"
+    report_path.write_text(json.dumps(invalid), encoding="utf-8")
+    assert cli.main(["report", "-i", str(report_path), "--validate"]) == 1
+    assert "report validation failed at $.targets[0].power" in capsys.readouterr().err
+
+
 def test_report_command_applies_requested_filters(tmp_path):
     output = tmp_path / "filtered.md"
     code = cli.main(["report", "-i", str(FIXTURE), "-f", "md", "-o", str(output),
