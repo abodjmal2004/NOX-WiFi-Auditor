@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nox-wifi-auditor"
-version = "2.0.2"
+version = "2.3.0"
 description = "Modular wireless auditing framework: recon, PMKID, handshakes, WPS, evil twin, enterprise EAP, hashcat and reports"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -32,6 +32,7 @@ dev = [
   "build>=1.2",
   "twine>=5",
   "jsonschema>=4.20,<5",
+  "httpx>=0.27",
 ]
 web = ["fastapi>=0.110", "uvicorn>=0.29"]
 schema = ["jsonschema>=4.20,<5"]
