@@ -4,11 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.4.0] - 2026-12-13
+
+First community release: two pull requests from
+[@Abdulrehman1978](https://github.com/Abdulrehman1978).
 
 ### Added
-- Record the report filter options in the changelog.
-- Publish a Draft 2020-12 schema for scan reports and add optional CLI validation.
+- A Draft 2020-12 JSON Schema for scan reports (`schema/scan-report.schema.json`)
+  and an optional `nox-auditor report --validate` check, shipped as the `schema`
+  extra so the runtime stays dependency-free (#11).
+- Regression coverage for applying `--min-signal` when `report` reads an existing
+  JSON report (#12).
 
 ## [2.3.0] - 2026-12-08
 
