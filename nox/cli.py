@@ -17,13 +17,16 @@ from typing import Dict, List, Optional, Sequence
 from . import __version__
 from .core.dependencies import check_tools, doctor_text, missing_required, platform_supported
 from .engine.capabilities import doctor_text as engine_doctor_text
-from .engine.config import FEATURES, NoxConfig
+from .engine import attack as attack_flow
+from .engine import picker
+from .engine.config import FEATURES, PROFILES, NoxConfig
 from .engine.engine import AuditEngine
-from .engine.modules import MODULES, names as module_names
+from .engine.modules import all_modules, names as module_names
+from .engine.modules.passive import networks_to_geojson, parse_netxml
 from .engine.reporting import AuditReport
 from .models.target import Target
 from .parser import parse_airodump_csv
-from .report import ScanReport, filter_targets
+from .report import ScanReport, filter_targets, validate_scan_report
 from .scanner.capture import ScanError, run_scan, scan_available
 
 LEGAL_NOTICE = (
@@ -85,6 +88,10 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
                         help="allow only this SSID (repeatable)")
     parser.add_argument("--allow-any-target", action="store_true",
                         help="accept responsibility for every target when no scope is set")
+    parser.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
+                        help="load extra modules from this directory (repeatable)")
+    parser.add_argument("--profile", choices=sorted(PROFILES), help="curated module set: "
+                        + ", ".join(f"{name} ({PROFILES[name]['description']})" for name in sorted(PROFILES)))
 
 
 def _add_target_args(parser: argparse.ArgumentParser) -> None:
@@ -117,6 +124,11 @@ def _load_config(args: argparse.Namespace) -> NoxConfig:
         config.dry_run = bool(args.dry_run)
     if getattr(args, "out_dir", None):
         config.output_dir = args.out_dir
+    for directory in getattr(args, "plugin_dir", []) or []:
+        if directory not in config.plugin_dirs:
+            config.plugin_dirs.append(directory)
+    if getattr(args, "profile", None):
+        config.apply_profile(args.profile)
     return config
 
 
@@ -149,6 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("-f", "--format", choices=FORMATS, default="md", help="output format (default md)")
     report.add_argument("-o", "--output", help="write to a file instead of stdout")
     report.add_argument("--interface", default="unknown", help="interface name to record in the report")
+    report.add_argument("--validate", action="store_true", help="validate JSON reports against the published schema")
     report.add_argument("--config", help="path to nox.json")
     report.add_argument("--out-dir", help="directory that holds nox.sqlite3")
     _add_report_filters(report)
@@ -164,6 +177,45 @@ def build_parser() -> argparse.ArgumentParser:
 
     modules = sub.add_parser("modules", help="list the audit modules")
     modules.add_argument("--json", action="store_true", help="machine readable output")
+    modules.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
+                         help="also load modules from this directory")
+
+    plugins_cmd = sub.add_parser("plugins", help="list loaded plugins and their source")
+    plugins_cmd.add_argument("--plugin-dir", action="append", default=[], metavar="DIR",
+                             help="directory to inspect (repeatable)")
+    plugins_cmd.add_argument("--json", action="store_true", help="machine readable output")
+
+    attack = sub.add_parser("attack", help="scan, pick targets and run the full chain (Wifite-style)")
+    _add_config_args(attack)
+    attack.add_argument("-i", "--interface", help="wireless interface in monitor mode")
+    attack.add_argument("--execute", action="store_true", help="really run commands (default: dry run)")
+    attack.add_argument("--no-dry-run", dest="dry_run", action="store_false", default=None, help="same as --execute")
+    _add_report_filters(attack)
+    attack.add_argument("--limit", type=int, default=3, help="how many targets to attack (default 3)")
+    attack.add_argument("--pick", action="store_true", help="choose targets from a numbered table")
+    attack.add_argument("--from-json", help="use a scan JSON instead of a live recon capture")
+    attack.add_argument("--no-wps", action="store_true", help="skip the WPS pixie-dust step")
+    attack.add_argument("--no-crack", action="store_true", help="skip hashcat on the new captures")
+    attack.add_argument("--no-pmf", action="store_true", help="skip the PMF/802.11w check in the chain")
+    attack.add_argument("--band", choices=("bg", "a", "abg"), help="scan band: bg (2.4 GHz), a (5 GHz) or abg (both)")
+    attack.add_argument("--resume", metavar="SESSION", help="resume the pending targets of an attack session")
+    attack.add_argument("--wordlist", default="/usr/share/wordlists/rockyou.txt", help="wordlist for hashcat")
+    attack.add_argument("-f", "--format", choices=FORMATS, default="md", help="report format (default md)")
+    attack.add_argument("-o", "--output", help="write the attack report to this file")
+    attack.add_argument("--notes", default="", help="free-form note stored with the session")
+
+    wordlist = sub.add_parser("wordlist", help="merge, dedupe and filter wordlists for hashcat")
+    wordlist.add_argument("inputs", nargs="+", help="one or more wordlists")
+    wordlist.add_argument("--min-length", type=int, default=0, help="drop shorter words")
+    wordlist.add_argument("--max-length", type=int, default=0, help="drop longer words")
+    wordlist.add_argument("--keep-duplicates", action="store_true", help="do not deduplicate")
+    wordlist.add_argument("-o", "--output", help="write the merged list here")
+    wordlist.add_argument("--stats", action="store_true", help="print statistics")
+    wordlist.add_argument("--json", action="store_true", help="machine readable statistics")
+
+    geojson = sub.add_parser("geojson", help="export Kismet captures with GPS as a GeoJSON map layer")
+    geojson.add_argument("--out-dir", help="directory that holds kismet-*.netxml")
+    geojson.add_argument("-o", "--output", help="write the FeatureCollection to this file")
 
     plan = sub.add_parser("plan", help="print the commands an audit would run (always dry run)")
     _add_config_args(plan)
@@ -260,7 +312,12 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not path.exists():
         print(f"input not found: {path}", file=sys.stderr)
         return 1
+    if args.validate and path.suffix.lower() != ".json":
+        print("report validation requires a JSON input file", file=sys.stderr)
+        return 2
     try:
+        if args.validate and path.suffix.lower() == ".json":
+            validate_scan_report(json.loads(path.read_text(encoding="utf-8", errors="replace")))
         report = _load_report(path, args.interface)
     except (ValueError, KeyError) as error:
         print(f"could not read report: {error}", file=sys.stderr)
@@ -313,13 +370,14 @@ def cmd_modules(args: argparse.Namespace) -> int:
                 "active": module.active,
                 "available": module.available(),
             }
-            for module in MODULES
+            for module in all_modules()
         ], indent=2))
         return 0
     print(f"{'module':14} {'feature':12} {'target':8} description")
-    for module in MODULES:
+    for module in all_modules():
         target = "yes" if module.needs_target else "no"
-        print(f"{module.name:14} {str(module.feature):12} {target:8} {module.description}")
+        source = " [plugin]" if getattr(module, "plugin_source", "") else ""
+        print(f"{module.name:14} {str(module.feature):12} {target:8} {module.description}{source}")
     return 0
 
 
@@ -356,8 +414,11 @@ def _run_engine(args: argparse.Namespace, dry_run: bool) -> int:
     engine = _engine(config)
     target = _target_from_args(args)
     options = _parse_options(args.option)
+    requested = _selected_modules(args.module)
+    profile = config.profile if not requested else ""
     try:
-        outcome = engine.run(modules=_selected_modules(args.module), target=target, options=options, notes=args.notes)
+        outcome = engine.run(modules=requested, target=target, options=options, notes=args.notes,
+                             profile=profile)
     except PermissionError as error:
         print(f"refused: {error}", file=sys.stderr)
         return 2
@@ -384,14 +445,150 @@ def _run_engine(args: argparse.Namespace, dry_run: bool) -> int:
     return 0
 
 
+def cmd_plugins(args: argparse.Namespace) -> int:
+    from .engine import plugins
+
+    plugins.configure(args.plugin_dir or [])
+    error = ""
+    try:
+        loaded = plugins.load_plugins(args.plugin_dir if args.plugin_dir else None)
+    except plugins.PluginError as problem:
+        loaded, error = [], str(problem)
+    if args.json:
+        print(json.dumps({
+            "plugins": [
+                {"name": module.name, "feature": module.feature,
+                 "description": module.description,
+                 "source": getattr(module, "plugin_source", "")}
+                for module in loaded
+            ],
+            "error": error,
+        }, indent=2))
+        return 1 if error else 0
+    if error:
+        print(f"plugin error: {error}", file=sys.stderr)
+    if not loaded:
+        print("no plugins loaded (use --plugin-dir DIR or set NOX_PLUGIN_DIR)")
+    for module in loaded:
+        print(f"{module.name:14} {str(module.feature):12} {getattr(module, 'plugin_source', '')}")
+    return 1 if error else 0
+
+
+def cmd_geojson(args: argparse.Namespace) -> int:
+    config = NoxConfig.load(Path(args.config).expanduser() if getattr(args, "config", None) else None)
+    out_dir = Path(args.out_dir or config.output_dir).expanduser()
+    files = sorted(out_dir.glob("kismet-*.netxml"))
+    features: List[dict] = []
+    for path in files:
+        features.extend(networks_to_geojson(parse_netxml(path))["features"])
+    collection = {"type": "FeatureCollection", "features": features}
+    _write(json.dumps(collection, indent=2), args.output)
+    print(f"{len(features)} geolocated networks from {len(files)} capture(s)", file=sys.stderr)
+    return 0 if features else 1
+
+
+def cmd_wordlist(args: argparse.Namespace) -> int:
+    from . import wordlist as wordlists
+
+    paths = [Path(item).expanduser() for item in args.inputs]
+    missing = [str(path) for path in paths if not path.exists()]
+    if missing:
+        print("wordlist not found: " + ", ".join(missing), file=sys.stderr)
+        return 1
+    words = wordlists.merge(paths, args.min_length, args.max_length, dedupe=not args.keep_duplicates)
+    if not words:
+        print("no words left after filtering", file=sys.stderr)
+        return 1
+    if args.output:
+        written = wordlists.write(Path(args.output).expanduser(), words)
+        print(f"wrote {len(words)} words to {written}")
+    elif not args.stats and not args.json:
+        print("\n".join(words))
+    if args.stats or args.json:
+        report = wordlists.stats(words)
+        print(json.dumps(report, indent=2) if args.json else "\n".join(f"{key:24} {value}" for key, value in report.items()))
+    return 0
+
+
+def cmd_attack(args: argparse.Namespace) -> int:
+    config = _load_config(args)
+    config.dry_run = not bool(args.execute or args.dry_run is False)
+    if not config.authorized:
+        print("Refusing to attack: pass --authorized after confirming you have written permission.", file=sys.stderr)
+        return 2
+    engine = _engine(config)
+    say = lambda message: print(message, file=sys.stderr)  # noqa: E731
+    options: Dict[str, str] = {}
+    if args.band:
+        options["band"] = args.band
+
+    if args.resume:
+        session = engine.store.get_session(args.resume)
+        if session is None:
+            print(f"unknown session: {args.resume}", file=sys.stderr)
+            return 1
+        pending = engine.store.pending_attack_targets(session.id)
+        if not pending:
+            print(f"session {session.id} has no pending targets", file=sys.stderr)
+            return 0
+        chosen = attack_flow.targets_from_dicts(pending)
+        print(picker.format_table(chosen))
+        attack_flow.run_chain(
+            engine, session, targets=None, options=options,
+            wps=not args.no_wps, wpa3=True, pmf=not args.no_pmf,
+            crack=not args.no_crack, wordlist=args.wordlist, logger=say,
+        )
+        report = AuditReport.from_export(engine.export(session.id), targets=chosen, tool_version=__version__)
+        _write(report.render(args.format), args.output)
+        print(f"resumed session {session.id}: {len(chosen)} pending target(s)", file=sys.stderr)
+        return 0
+
+    session = engine.create_session(mode="attack", notes=args.notes)
+    targets: List[Target] = []
+    if args.from_json:
+        try:
+            targets = ScanReport.from_json(Path(args.from_json).read_text(encoding="utf-8")).targets
+        except (OSError, ValueError) as error:
+            print(f"could not read scan JSON: {error}", file=sys.stderr)
+            return 1
+    else:
+        engine.run(modules=["recon"], options=options, session=session, mode="attack")
+        targets = engine.latest_targets()
+
+    pool = picker.candidates(targets, args.min_signal, args.encryption, args.hide_hidden)
+    if not pool:
+        print("no targets: nothing was captured (dry runs do not scan). Pass --from-json scan.json or run with --execute.", file=sys.stderr)
+        return 1
+    chosen = picker.select(pool, limit=args.limit) if args.pick else picker.candidates(pool, limit=args.limit)
+    print(picker.format_table(chosen))
+
+    result = attack_flow.run_chain(
+        engine, session, targets=chosen, options=options,
+        wps=not args.no_wps, wpa3=True, pmf=not args.no_pmf,
+        crack=not args.no_crack, wordlist=args.wordlist, logger=say,
+    )
+    report = AuditReport.from_export(engine.export(session.id), targets=chosen, tool_version=__version__)
+    _write(report.render(args.format), args.output)
+    progress = result["progress"]
+    findings = engine.export(session.id).get("findings") or []
+    print(
+        f"\nsession {session.id}: {len(findings)} findings, "
+        f"{progress['done']} target(s) done, {progress['failed']} failed, {progress['skipped']} skipped",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     config = _load_config(args)
     config.dry_run = True
     config.authorized = True
     engine = _engine(config)
     target = _target_from_args(args)
-    outcome = engine.run(modules=_selected_modules(args.module), target=target,
-                         options=_parse_options(args.option), mode="plan")
+    requested = _selected_modules(args.module)
+    outcome = engine.run(modules=requested, target=target,
+                         options=_parse_options(args.option), mode="plan",
+                         profile=config.profile if not requested else "")
     for result in outcome.results:
         status = "skip" if not result.executed else "run"
         print(f"\n# {result.module} [{status}] {result.skipped_reason}")
@@ -457,6 +654,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "doctor": cmd_doctor,
         "features": cmd_features,
         "modules": cmd_modules,
+        "plugins": cmd_plugins,
+        "geojson": cmd_geojson,
+        "attack": cmd_attack,
+        "wordlist": cmd_wordlist,
         "plan": cmd_plan,
         "audit": cmd_audit,
         "sessions": cmd_sessions,

@@ -32,21 +32,32 @@ class ReconModule(Module):
 
     def plan(self, ctx: ModuleContext) -> List[Command]:
         prefix = self.prefix(ctx)
-        ctx.log(f"recon: capturing {ctx.config.limit('capture_seconds'):.0f}s on {ctx.config.interface}")
+        band = (ctx.options.get("band") or "").strip()
+        if band and band not in ("bg", "a", "abg"):
+            raise ValueError("band must be one of: bg (2.4 GHz), a (5 GHz), abg (both)")
+        argv = [
+            "airodump-ng",
+            ctx.config.interface,
+            "--write",
+            str(prefix),
+            "--output-format",
+            "csv",
+            "--write-interval",
+            "1",
+        ]
+        if band:
+            argv += ["--band", band]
+        if ctx.options.get("channel"):
+            argv += ["-c", str(ctx.options["channel"])]
+        ctx.log(
+            f"recon: capturing {ctx.config.limit('capture_seconds'):.0f}s on {ctx.config.interface}"
+            + (f" (band {band})" if band else "")
+        )
         return [
             Command(
-                [
-                    "airodump-ng",
-                    ctx.config.interface,
-                    "--write",
-                    str(prefix),
-                    "--output-format",
-                    "csv",
-                    "--write-interval",
-                    "1",
-                ],
+                argv,
                 timeout=ctx.config.limit("capture_seconds"),
-                note="airodump-ng discovery",
+                note="airodump-ng discovery" + (f" on band {band}" if band else ""),
             )
         ]
 

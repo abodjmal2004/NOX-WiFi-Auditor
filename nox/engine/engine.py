@@ -11,7 +11,8 @@ from ..models.target import Target
 from .capabilities import readiness, status_map
 from .config import FEATURES, NoxConfig
 from .findings import Finding, ModuleResult, summarize
-from .modules import MODULES, ModuleContext, select
+from .modules import Module, ModuleContext, select
+from . import plugins
 from .runner import Runner, make_runner
 from .session import Session, SessionStore
 
@@ -51,8 +52,18 @@ class AuditEngine:
         self.runner = runner or make_runner(self.config.dry_run, self.config.limit("max_runtime"))
         self.store = SessionStore(self.output_dir / "nox.sqlite3")
         self.logger = logger
+        plugins.configure(self.config.plugin_dirs)
+        try:
+            plugins.load_plugins()
+        except plugins.PluginError as error:
+            self.logger(f"plugin error: {error}")
 
     # -- introspection ----------------------------------------------------
+    def modules(self) -> List[Module]:
+        from .modules import all_modules
+
+        return all_modules()
+
     def feature_table(self) -> List[Dict[str, object]]:
         ready = readiness(list(FEATURES))
         return [
@@ -86,6 +97,8 @@ class AuditEngine:
         options: Optional[Dict[str, str]] = None,
         mode: str = "audit",
         notes: str = "",
+        session: Optional[Session] = None,
+        profile: str = "",
     ) -> AuditOutcome:
         if not self.config.authorized:
             raise PermissionError("authorization not confirmed; pass --authorized after obtaining written permission")
@@ -94,17 +107,21 @@ class AuditEngine:
                 "a real run needs a scope: add --scope-bssid/--scope-ssid, "
                 "or pass --allow-any-target to accept responsibility"
             )
-        selected = select(list(modules) if modules else None)
-        session = self.store.create_session(
-            interface=self.config.interface,
-            mode=mode,
-            dry_run=self.config.dry_run,
-            notes=notes,
-        )
+        requested = list(modules) if modules else None
+        if profile:
+            profile_modules = self.config.apply_profile(profile)
+            if requested is None:
+                requested = profile_modules or None
+        selected = select(requested)
+        if session is None:
+            session = self.create_session(mode=mode, notes=notes)
         self.store.log(
             session.id,
             f"session started: mode={mode} interface={self.config.interface} dry_run={self.config.dry_run}",
         )
+        for module in selected:
+            if getattr(module, "plugin_source", ""):
+                self.store.log(session.id, f"plugin module: {module.name} ({module.plugin_source})")
         if target:
             self.store.log(session.id, f"target: {target.bssid} ({target.essid}) channel {target.channel}")
             self.store.log(
@@ -158,6 +175,17 @@ class AuditEngine:
         return self._collect_targets()
 
     # -- sessions ---------------------------------------------------------
+    def create_session(self, mode: str = "audit", notes: str = "") -> Session:
+        """Create a session up front so a background run can stream its logs."""
+        session = self.store.create_session(
+            interface=self.config.interface,
+            mode=mode,
+            dry_run=self.config.dry_run,
+            notes=notes,
+        )
+        self.store.log(session.id, "session queued")
+        return session
+
     def export(self, session_id: str) -> Dict[str, object]:
         return self.store.export(session_id)
 

@@ -37,12 +37,16 @@ TOOLS: Dict[str, Tool] = {
     "reaver": Tool("reaver", "WPS attacks", "reaver", ("wps",), version_args=None),
     "bully": Tool("bully", "WPS pixie dust alternative", "bully", ("wps",), optional=True),
     "hostapd": Tool("hostapd", "rogue access point", "hostapd", ("evil_twin",), version_args=("-v",)),
-    "hostapd-mana": Tool("hostapd-mana", "EAP/enterprise rogue AP", "hostapd-mana", ("enterprise",)),
+    "hostapd-mana": Tool("hostapd-mana", "EAP/enterprise rogue AP and karma", "hostapd-mana", ("enterprise", "evil_twin")),
     "dnsmasq": Tool("dnsmasq", "DHCP/DNS for rogue AP", "dnsmasq", ("evil_twin", "enterprise")),
     "kismet": Tool("kismet", "passive wireless monitoring", "kismet", ("passive",)),
     "bettercap": Tool("bettercap", "MITM and WiFi caplets", "bettercap", ("bettercap",)),
     "responder": Tool("responder", "LLMNR/NBT-NS/mDNS poisoning", "responder", ("responder",)),
-    "iw": Tool("iw", "interface and regulatory control", "iw", ("recon", "deauth")),
+    "iw": Tool("iw", "interface and regulatory control", "iw", ("recon", "deauth", "interface", "wpa3")),
+    "ip": Tool("ip", "bring interfaces up/down", "iproute2", ("interface",), optional=True),
+    "macchanger": Tool("macchanger", "MAC address randomisation", "macchanger", ("interface",), optional=True),
+    "mdk4": Tool("mdk4", "beacon flooding and frame tests", "mdk4", ("deauth",), optional=True),
+    "python3": Tool("python3", "captive portal server", "python3", ("evil_twin",), optional=True),
     "systemctl": Tool("systemctl", "stop conflicting services", "systemd", ("recon",), optional=True),
 }
 

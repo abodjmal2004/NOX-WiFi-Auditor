@@ -8,6 +8,111 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Record the report filter options in the changelog.
+- Publish a Draft 2020-12 schema for scan reports and add optional CLI validation.
+
+## [2.3.0] - 2026-12-08
+
+The parity release: the three things Wifite2 and Airgeddon operators expect and
+NOX did not have yet — resumable attacks, the attack flow in the dashboard, and
+the advanced radio features.
+
+### Added
+- Session-backed attack plans: `attack_targets` records every chosen BSSID
+  (`pending`, `running`, `done`, `failed`, `skipped`), `attack --resume SESSION`
+  continues exactly the pending and failed targets, and `show`/export includes
+  the plan and its progress.
+- `nox.engine.attack`: the chain (PMKID, handshake, WPA3, PMF, WPS, hashcat)
+  shared by the CLI and the dashboard, so both run the same code.
+- Dashboard "Attack mode": load targets from the latest recon, filter by
+  signal, encryption and band, tick targets, start the chain and watch the live
+  log. New endpoints `GET /api/targets`, `POST /api/attack` and
+  `GET /api/sessions/{id}/attack`.
+- 5 GHz: `attack --band a|abg` and `recon --option band=...`, plus
+  `--option channel=N` to pin a channel (channel hopping is airodump-ng's).
+- `pmf` module: parse `iw scan` and report 802.11w state per AP (required,
+  transition/MFP-capable, absent) — an honest assessment, not a bypass claim.
+- `karma` module: hostapd-mana karma AP answering every probe request
+  (opt-in, `evil_twin` feature), credentials log included.
+
+### Changed
+- `attack` is now a thin wrapper around the shared orchestration; failures on
+  one target are recorded and the chain continues with the next.
+
+## [2.2.0] - 2026-12-08
+
+The operator-experience release: NOX now does what people actually use Wifite2
+and Airgeddon for — scan, pick a target from a table, run the chain, crack,
+report — with the audit trail kept intact.
+
+### Added
+- `attack` command: recon (or `--from-json scan.json`), a ranked target table
+  (WEP → WPA → WPA2 → WPA3 → Open, then signal), `--pick` with `1,3-5`/`all`
+  selections, an automatic scope entry per chosen BSSID, the per-target chain
+  (PMKID + handshake + WPA3 + WPS pixie dust) and hashcat on every new
+  `.22000` file, ending in one report for the whole engagement.
+- `interface` module: stop NetworkManager/wpa_supplicant, switch monitor or
+  managed mode, randomise/restore/set the MAC (`macchanger`) and verify
+  injection with `aireplay-ng --test`.
+- `wpa3` module: classify SAE-only, transition and WPA2 networks, report
+  SAE-only as safe-by-design, and for transition networks force a WPA2
+  association with a bounded deauth and capture the downgraded handshake.
+- `beacon-flood` module: mdk4 beacon flood with a logged SSID list (opt-in,
+  uses the `deauth` feature flag).
+- Captive portal scenarios: `default`, `router-update`, `wifi-password` and
+  `staff-login`, generated as `portal.html` + `success.html` +
+  `portal_server.py` (stdlib only). Every submitted form is logged locally,
+  reported as a masked critical finding, and registered as a capture.
+- `wordlist` command and `nox.wordlist` helpers: merge, deduplicate, filter by
+  length, and estimate cracking time at 100k H/s.
+- `tests/test_engine_v22.py`: 35 tests for the picker, wordlists, interface
+  module, WPA3 classification/findings, beacon flood, portals and the CLI.
+
+### Changed
+- New feature flags `interface` (on by default) and `wpa3` (off by default,
+  because it sends deauth frames).
+- The evil-twin module now serves the portal and parses its credential log; the
+  old static page is replaced by the scenario templates.
+
+## [2.1.0] - 2026-12-08
+
+The "close the gap" release: the capabilities that made the established tools
+worth using (WPS PIN brute force, GPS mapping, evil-twin detection, deep
+Enterprise/Responder analysis) now run inside the audit framework, and the
+framework itself became extensible.
+
+### Added
+- `wps-brute` module: lock-aware WPS PIN brute force with reaver (`-L -N -d -T`),
+  a configurable delay and PIN timeout, and a parser that reports the PIN, the
+  PSK, AP lockouts, rate limiting and association failures as findings.
+- Plugin system: modules loaded from the `nox.plugins` entry point group, from
+  `--plugin-dir` / `NOX_PLUGIN_DIR` or from `~/.config/nox/plugins`. Plugins are
+  validated (a real `Module`, a known feature flag, no shadowing a built-in), a
+  broken plugin is reported instead of crashing, and every plugin is listed with
+  its source in `nox-auditor modules`, in the session log and in `/api/plugins`.
+- `nox-auditor plugins` command (table or `--json`) to see what loaded and why.
+- Profiles: `quick` (recon + PMKID + handshake), `full` (every module, active
+  features on) and `stealth` (passive only) via `--profile`, stored in the config
+  file and applied by the engine.
+- Live run log: `POST /api/run` accepts `"background": true`, and
+  `/api/sessions/{id}/events` streams the session log over Server-Sent Events;
+  the dashboard shows the log live and links the report when the run finishes.
+- Kismet GPS parsing, `networks_to_geojson()` and `nox-auditor geojson` to export
+  every located network as a GeoJSON `FeatureCollection`.
+- Duplicate-SSID detection: an ESSID advertised by several BSSIDs is reported as
+  a probable evil twin.
+- Deep Enterprise analysis: `parse_mana_creds` reads both hostapd-mana formats
+  and reports identities, MSCHAPv2 challenges and masked usernames.
+- Deep Responder analysis: `parse_responder_log` reports protocol, user, domain,
+  challenge and response per captured hash, plus an NTLMv1 finding.
+- `tests/test_engine_v21.py`: tests for the new parsers, modules, profiles,
+  plugins, GeoJSON export and SSE streaming.
+
+### Changed
+- `AuditEngine.run()` accepts an existing session (used for background web runs)
+  and a profile; `create_session()` lets a caller pre-create a session.
+- Module listing, `plan` and `audit` now include plugin modules; `-m` still wins
+  over `--profile`.
+- `NoxConfig` gains `plugin_dirs` and `profile`, both persisted in `nox.json`.
 
 ## [2.0.2] - 2026-12-08
 
@@ -106,6 +211,9 @@ everything below is new around it.
 - Duplicate inline CSV parsing in the interactive scanner is kept for live
   display, but the canonical parser is now `nox.parser`.
 
+[2.3.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.3.0
+[2.2.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.2.0
+[2.1.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.1.0
 [2.0.2]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.2
 [2.0.1]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.1
 [2.0.0]: https://github.com/abodjmal2004/NOX-WiFi-Auditor/releases/tag/v2.0.0

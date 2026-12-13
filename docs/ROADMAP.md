@@ -46,6 +46,8 @@ report, with a clean Python API and tests.
 - [x] WPA-Enterprise capture (hostapd-mana)
 - [x] Responder (LLMNR/NBT-NS/mDNS) wrapper
 - [x] bettercap caplet generation
+- [x] WPS PIN brute force with lockout/rate-limit detection (v2.1)
+- [x] Deeper Enterprise/Responder analysis: MSCHAPv2 challenges and per-protocol findings (v2.1)
 
 ### Phase 4 - Cracking and reporting (v2.0)
 - [x] hashcat pipeline (22000/2500, rules, masks, potfile)
@@ -55,15 +57,26 @@ report, with a clean Python API and tests.
 ### Phase 5 - Interface and automation (v2.0)
 - [x] REST API + web dashboard (feature `web`)
 - [x] Feature toggles from the dashboard
-- [ ] Live scan streaming over websockets (v2.1)
+- [x] Live run log streaming over Server-Sent Events (v2.1)
 - [ ] Scheduler and recurring audits (v2.2)
 
 ### Phase 6 - Ecosystem (v2.1+)
-- [ ] Plugin entry points (`nox.plugins`) so third parties add modules
-- [ ] Attack profiles (quick / full / stealth) as YAML presets
-- [ ] GPS and map export from Kismet logs
+- [x] Plugin entry points (`nox.plugins`) and plugin directories so third parties add modules
+- [x] Attack profiles (quick / full / stealth) as built-in presets
+- [ ] Profiles as a YAML file so users can define their own
+- [x] GPS and map export from Kismet logs (`nox-auditor geojson`)
 - [ ] Debian/Kali package and a Docker image with the toolchain
 - [ ] Comparison page in the README against the tools above
+
+### Phase 7 - Operator experience (v2.2)
+- [x] `attack` command: scan, ranked target picker, per-target chain, hashcat, report
+- [x] Interface preparation: monitor mode, MAC randomisation, injection test
+- [x] WPA3-SAE and transition-mode downgrade assessment
+- [x] Captive portal scenarios with a logging portal server
+- [x] Beacon flood (mdk4) and wordlist merge/filter/time estimates
+- [x] Resume an interrupted attack from its session (v2.3)
+- [x] Same attack flow from the web dashboard (v2.3)
+- [x] 5 GHz / `--band abg` scanning, PMF state per AP, karma attack (v2.3)
 
 ## Stability plan
 
