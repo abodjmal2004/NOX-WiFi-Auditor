@@ -6,13 +6,14 @@ from typing import Any, Dict
 class Target:
     """One access point discovered during a scan."""
 
-    def __init__(self, bssid, channel, power, encryption, essid, clients=0):
+    def __init__(self, bssid, channel, power, encryption, essid, clients=0, wps=False):
         self.bssid = bssid
         self.channel = channel
         self.power = power
         self.encryption = encryption
         self.essid = essid if essid and essid.strip() else "<Hidden>"
         self.clients = clients
+        self.wps = bool(wps)   # runtime hint from netxml input; not part of the report schema
 
     def to_dict(self) -> Dict[str, Any]:
         return {

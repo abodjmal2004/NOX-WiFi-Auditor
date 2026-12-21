@@ -28,3 +28,4 @@ build/
 !tests/fixtures/*.csv
 
 nox-out/
+!tests/fixtures/*.netxml
