@@ -56,3 +56,40 @@ def test_parses_the_terminal_table():
     assert targets[0].essid == "HomeNet"
     assert targets[0].power == -42
     assert targets[1].encryption == "WEP"
+
+
+NETXML = Path(__file__).parent / "fixtures" / "sample.netxml"
+
+
+def test_netxml_reads_infrastructure_networks_strongest_first():
+    from nox.parser import parse_airodump_netxml
+
+    found = parse_airodump_netxml(NETXML.read_text(encoding="utf-8"))
+    assert [t.bssid for t in found] == ["AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:03", "AA:BB:CC:DD:EE:02"]
+    home = found[0]
+    assert (home.essid, home.channel, home.power, home.encryption) == ("HomeNet", "6", -42, "WPA2")
+
+
+def test_netxml_counts_clients_and_detects_wps():
+    from nox.parser import parse_airodump_netxml
+
+    home, office, hidden = parse_airodump_netxml(NETXML.read_text(encoding="utf-8"))
+    assert home.clients == 2 and office.clients == 0
+    assert home.wps is True
+    assert office.wps is False
+    assert hidden.wps is False  # wps_state 1 = not configured
+
+
+def test_netxml_hidden_ssid_open_and_wpa3():
+    from nox.parser import parse_airodump_netxml
+
+    _, office, hidden = parse_airodump_netxml(NETXML.read_text(encoding="utf-8"))
+    assert hidden.essid == "<Hidden>" and hidden.encryption == "OPN"
+    assert office.encryption == "WPA3"
+
+
+def test_netxml_rejects_invalid_xml():
+    from nox.parser import parse_airodump_netxml
+
+    with pytest.raises(ValueError):
+        parse_airodump_netxml("<detection-run><oops>")
