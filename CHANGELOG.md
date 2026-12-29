@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.5.0] - 2026-12-29
+
+Community contribution from [@ZweeTy23](https://github.com/ZweeTy23).
+
+### Added
+- `nox-auditor report -i scan.netxml` accepts airodump-ng `netxml` captures:
+  infrastructure networks, WPA2/WPA3/WPA/WEP/OPN detection, hidden SSIDs,
+  client counts and a WPS-configured hint on each target (#18).
+
 ## [2.4.0] - 2026-12-13
 
 First community release: two pull requests from
