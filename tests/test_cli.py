@@ -146,3 +146,11 @@ def test_help_and_version(capsys):
         cli.main(["--version"])
     assert exit_info.value.code == 0
     assert "nox-wifi-auditor" in capsys.readouterr().out
+
+
+def test_report_command_reads_netxml(tmp_path):
+    netxml = Path(__file__).parent / "fixtures" / "sample.netxml"
+    output = tmp_path / "from-netxml.md"
+    assert cli.main(["report", "-i", str(netxml), "-f", "md", "-o", str(output)]) == 0
+    text = output.read_text(encoding="utf-8")
+    assert "HomeNet" in text and "Office5" in text

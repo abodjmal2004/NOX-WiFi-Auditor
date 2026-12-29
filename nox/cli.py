@@ -25,7 +25,7 @@ from .engine.modules import all_modules, names as module_names
 from .engine.modules.passive import networks_to_geojson, parse_netxml
 from .engine.reporting import AuditReport
 from .models.target import Target
-from .parser import parse_airodump_csv
+from .parser import parse_airodump_csv, parse_airodump_netxml
 from .report import ScanReport, filter_targets, validate_scan_report
 from .scanner.capture import ScanError, run_scan, scan_available
 
@@ -156,7 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     report = sub.add_parser("report", help="render a scan file or a stored audit session")
     source = report.add_mutually_exclusive_group(required=True)
-    source.add_argument("-i", "--input", help="scan JSON or airodump-ng CSV file")
+    source.add_argument("-i", "--input", help="scan JSON, airodump-ng CSV or airodump-ng .netxml file")
     source.add_argument("--session", help="audit session id (see 'sessions')")
     report.add_argument("-f", "--format", choices=FORMATS, default="md", help="output format (default md)")
     report.add_argument("-o", "--output", help="write to a file instead of stdout")
@@ -268,6 +268,8 @@ def _load_report(path: Path, interface: str) -> ScanReport:
     text = path.read_text(encoding="utf-8", errors="replace")
     if path.suffix.lower() == ".json":
         return ScanReport.from_json(text)
+    if path.suffix.lower() == ".netxml":
+        return ScanReport.create(interface, parse_airodump_netxml(text), version=__version__)
     return ScanReport.create(interface, parse_airodump_csv(text), version=__version__)
 
 
